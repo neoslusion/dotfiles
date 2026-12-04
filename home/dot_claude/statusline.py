@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Claude Code statusline: agent mark, model, path, git, cost.
+# Claude Code statusline: agent mark, model, atis flag, path, git, cost.
 # Claude re-runs this on every conversation event, so git results are cached
 # for a second.
 import json
@@ -13,7 +13,7 @@ GIT_TTL_MS = 1000
 
 C_ICON, C_MODEL, C_PATH, C_BRANCH = 213, 255, 117, 114
 C_UNSTAGED, C_STAGED, C_UNTRACKED, C_COST = 214, 120, 245, 213
-C_SEP = 240
+C_SEP, C_ATIS = 240, 203
 
 
 def fg(code, s):
@@ -44,6 +44,31 @@ def read_git(cwd):
         elif line.startswith("? "):
             info["untracked"] += 1
     return info
+
+
+def read_atis(path, state):
+    # Claude Code logs {"type":"atis-latch","atis":"..."} into the transcript
+    # before each request; a non-empty value may mark a routing experiment.
+    # Transcripts reach many MB: scan only the tail, and only when it grew.
+    cache = state.get("atis") or {}
+    if cache.get("path") != path:
+        cache = {"path": path, "size": -1, "value": ""}
+    size = os.path.getsize(path)
+    if size != cache["size"]:
+        with open(path, "rb") as f:
+            f.seek(max(0, size - 262144))
+            tail = f.read().decode("utf-8", "replace")
+        i = tail.rfind('"type":"atis-latch"')
+        if i >= 0:
+            end = tail.find("\n", i)
+            line = tail[tail.rfind("\n", 0, i) + 1:end if end >= 0 else None]
+            try:
+                cache["value"] = json.loads(line).get("atis") or ""
+            except ValueError:
+                pass
+        cache["size"] = size
+    state["atis"] = cache
+    return cache["value"]
 
 
 def short_path(cwd, top):
@@ -86,7 +111,16 @@ def main():
             gi = {}
         state.update(gitDir=cwd, gitAt=now_ms, git=gi)
 
-    segs = [fg(C_ICON, "✻"), fg(C_MODEL, model_name), fg(C_PATH, short_path(cwd, gi.get("top", "")))]
+    segs = [fg(C_ICON, "✻"), fg(C_MODEL, model_name)]
+    transcript = j.get("transcript_path")
+    if transcript:
+        try:
+            atis = read_atis(transcript, state)
+        except OSError:
+            atis = ""
+        if atis:
+            segs.append(fg(C_ATIS, "atis:" + atis[:6]))
+    segs.append(fg(C_PATH, short_path(cwd, gi.get("top", ""))))
 
     branch = gi.get("branch")
     if branch:
