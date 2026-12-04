@@ -9,7 +9,7 @@ one minor line (`python314`) because the global venv is built on it.
 
 - **Shell:** zsh with Oh My Zsh, starship, atuin, zoxide, fzf; PowerShell 7 on Windows
 - **Terminal:** Alacritty (Windows, Solarized Dark), herdr panes and tabs, tmux in WSL/Linux
-- **Editor:** Neovim with built-in `vim.pack`, solarized-osaka, clangd / rust-analyzer / pyright
+- **Editor:** Neovim with built-in `vim.pack`, solarized-osaka, clangd / rust-analyzer / ty
 - **Git:** lazygit and delta
 - **Tools and runtimes:** mise on Linux and macOS (python, rust, uv, every CLI tool); Scoop on Windows
 - **Agents:** Claude Code, Codex, Antigravity and opencode settings, plus this repo's Claude Code mods
@@ -96,14 +96,13 @@ cache) and `delegation-workers` (live agent-delegation worker tasks).
 
 Plugins come from Neovim's built-in `vim.pack` (the first launch asks to
 install them); update with `:lua vim.pack.update()`. Mason installs clangd,
-rust-analyzer and, when `npm` is available, pyright. Format on save runs only
+rust-analyzer and ty. Format on save runs only
 for filetypes with a formatter (stylua, shfmt); `<leader>f` formats manually.
 Clangd finds `compile_commands.json` in `Build/`, `build/`, `out/build/` and
 `cmake-build-*`. Machine-local plugins go in `lua/plugins/local.lua`, which git
 ignores.
 
-On Windows, treesitter builds parsers with zig, and pyright needs Node.js
-(`scoop install nodejs-lts`).
+On Windows, treesitter builds parsers with zig.
 
 ## Keys
 
