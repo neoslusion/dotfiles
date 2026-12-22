@@ -67,12 +67,14 @@ pre-commit install              # gitleaks on commit
   `*.ps1.tmpl` scripts are LF without a BOM.
 - **Comments are load-bearing:** keep platform gotchas and "don't do the obvious
   thing because X". Trim restatements only.
-- `~/.claude/rules/` (vault.md, orchestrator.md) belongs to other repos; never manage it here.
+- `~/.claude/rules/` belongs to other repos; never manage it here.
 
 ## Agents
 
 - `ENGINEERING.md` is the only shared agent content, deployed to `~/.claude`,
   `~/.codex`, `~/.gemini/antigravity-cli`, `~/.config/opencode`.
+- Antigravity's documented global rules file is `~/.gemini/AGENTS.md`. It includes
+  the files in `~/.gemini/antigravity-cli`; `GEMINI.md` beside it belongs to rtk.
 - The only plugins installed are this repo's Claude Code mods. No other
   plugins, marketplaces or hook tools.
 - Secrets: scaffolds only (`~/.secrets/env.sh`, `env.ps1`), never repo content.
