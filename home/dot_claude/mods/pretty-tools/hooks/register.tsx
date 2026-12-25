@@ -3,9 +3,9 @@ import type { Register, RenderElement } from 'claude-code'
 type Input = Record<string, unknown>
 type Hunk = { oldStart: number; newStart: number; lines: string[] }
 
-// Rows the body of one block may take before it says how much is left out.
-const BODY_ROWS = 16
-const OUTPUT_ROWS = 8
+// Tight vertical budgets keep the transcript scannable instead of sprawling.
+const BODY_ROWS = 10
+const OUTPUT_ROWS = 5
 
 // Tools whose block already shows what the result would; the engine's own
 // result row under them is hidden so the content is not drawn twice.
@@ -21,15 +21,21 @@ const shortPath = (path: unknown) => {
   return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : parts.join('/')
 }
 
-const firstLine = (text: string) => {
+const firstLine = (text: string, max = 96) => {
   const [head, ...rest] = text.trim().split('\n')
-  return rest.length ? `${head} …` : (head ?? '')
+  const line = (head ?? '').trim()
+  if (line.length > max) return `${line.slice(0, max - 1)}…`
+  return rest.length ? `${line} …` : line
 }
 
 export function summarize(tool: string, input: Input): { name: string; detail: string } {
   if (tool.startsWith('mcp__')) {
     const [, server, name] = tool.split('__')
-    return { name: `${server} › ${name ?? tool}`, detail: '' }
+    const firstArg = Object.values(input).find(v => typeof v === 'string' && v.trim() !== '') as string | undefined
+    return {
+      name: `${server} › ${name ?? tool}`,
+      detail: firstArg ? firstLine(firstArg, 72) : '',
+    }
   }
   switch (tool) {
     case 'Bash':
@@ -49,7 +55,7 @@ export function summarize(tool: string, input: Input): { name: string; detail: s
       return { name: 'Search', detail: `"${str(input.pattern) ?? ''}"${where ? ` in ${where}` : ''}` }
     }
     case 'Glob':
-      return { name: 'Find files', detail: str(input.pattern) ?? '' }
+      return { name: 'Find', detail: str(input.pattern) ?? '' }
     case 'Agent':
       return { name: 'Agent', detail: str(input.description) ?? '' }
     case 'Skill':
@@ -57,27 +63,23 @@ export function summarize(tool: string, input: Input): { name: string; detail: s
     case 'WebFetch':
       return { name: 'Fetch', detail: (str(input.url) ?? '').replace(/^https?:\/\//, '') }
     case 'WebSearch':
-      return { name: 'Web search', detail: str(input.query) ?? '' }
+      return { name: 'Web', detail: str(input.query) ?? '' }
     default: {
-      const first = Object.values(input).find(v => typeof v === 'string') as string | undefined
-      return { name: tool, detail: first ? firstLine(first) : '' }
+      const first = Object.values(input).find(v => typeof v === 'string' && v.trim() !== '') as string | undefined
+      return { name: tool, detail: first ? firstLine(first, 72) : '' }
     }
   }
 }
 
-const KIND_COLOR: Record<string, string> = {
-  Read: 'suggestion',
+// Calm accent palette for the tool label; borders stay subtle gray.
+const LABEL_COLOR: Record<string, string> = {
   Edit: 'warning',
   Write: 'success',
   NotebookEdit: 'warning',
   Bash: 'bashBorder',
-  Grep: 'permission',
-  Glob: 'permission',
   Agent: 'planMode',
 }
 
-// The engine's result records are untyped here, so each field is probed and the
-// block falls back to the call's own input when the result lacks it.
 function hunksOf(tool: string, input: Input, output: unknown): Hunk[] {
   const patch = obj(output)?.structuredPatch
   if (Array.isArray(patch) && patch.length > 0) {
@@ -129,11 +131,12 @@ export const register: Register = on => {
     const result = obj(output)
 
     const status = isInterrupted ? 'inactive' : isErrored ? 'error' : isRunning ? 'warning' : 'success'
-    const border = isErrored ? 'error' : (KIND_COLOR[tool] ?? 'inactive')
-    const width = Math.max(30, (e.viewport?.columns ?? 100) - 2)
+    const nameColor = isErrored ? 'error' : LABEL_COLOR[tool]
 
     let body: RenderElement | null = null
+    let inlineMeta = ''
     let note = ''
+
     if (!isRunning && !isErrored && !isInterrupted) {
       if (tool === 'Edit' || tool === 'Write') {
         const { source, hidden } = diffSource(hunksOf(tool, input, output))
@@ -147,30 +150,48 @@ export const register: Register = on => {
           if (lines.length > shown.length) note = `… ${lines.length - shown.length} more lines (new file)`
         }
       } else if (tool === 'Bash') {
-        const out = tail(`${str(result?.stdout) ?? ''}${str(result?.stderr) ? `\n${str(result?.stderr)}` : ''}`, OUTPUT_ROWS)
-        body = (
-          <Box flexDirection="column">
-            <Text dimColor wrap="truncate-end">{`$ ${firstLine(str(input.command) ?? '')}`}</Text>
-            {out.lines.join('').trim() !== '' && <Text wrap="truncate-end">{out.lines.join('\n')}</Text>}
-          </Box>
-        )
+        const combined = `${str(result?.stdout) ?? ''}${str(result?.stderr) ? `\n${str(result?.stderr)}` : ''}`
+        const out = tail(combined, OUTPUT_ROWS)
+        const hasOut = out.lines.join('').trim() !== ''
+        const hasDesc = Boolean(str(input.description))
+        if (hasDesc || hasOut) {
+          body = (
+            <Box flexDirection="column">
+              {hasDesc && <Text dimColor wrap="truncate-end">{`$ ${firstLine(str(input.command) ?? '')}`}</Text>}
+              {hasOut && <Text wrap="truncate-end">{out.lines.join('\n')}</Text>}
+            </Box>
+          )
+        }
         if (out.hidden) note = `… ${out.hidden} earlier lines`
       } else if (tool === 'Read') {
         const lines = Number(obj(result?.file)?.numLines)
-        if (lines) note = `${lines} lines`
+        if (lines) inlineMeta = `${lines}L`
       }
     }
 
+    const header = (
+      <Box flexDirection="row">
+        <Text color={status}>{isRunning ? '◌ ' : '● '}</Text>
+        <Text bold color={nameColor}>{name}</Text>
+        {detail !== '' && <Text dimColor wrap="truncate-end">{`  ${detail}`}</Text>}
+        {inlineMeta !== '' && <Text dimColor>{` · ${inlineMeta}`}</Text>}
+        {isInterrupted && <Text color="inactive"> · interrupted</Text>}
+      </Box>
+    )
+
+    // Compact 1-line layout for metadata tools (Read, Search, Find, MCP, etc.) — no hollow boxes.
+    if (!body && note === '') {
+      return header
+    }
+
+    // Clean indented body aligned directly under the tool label (no bulky 4-sided boxes).
     return (
-      <Box flexDirection="column" borderStyle="round" borderColor={border} paddingX={1} width={width}>
-        <Box flexDirection="row">
-          <Text color={status}>{isRunning ? '◌ ' : '● '}</Text>
-          <Text bold color={border}>{name}</Text>
-          {detail !== '' && <Text dimColor wrap="truncate-end">{`  ${detail}`}</Text>}
-          {isInterrupted && <Text color="inactive"> · interrupted</Text>}
+      <Box flexDirection="column">
+        {header}
+        <Box flexDirection="column" paddingLeft={2}>
+          {body}
+          {note !== '' && <Text dimColor>{note}</Text>}
         </Box>
-        {body}
-        {note !== '' && <Text dimColor>{note}</Text>}
       </Box>
     )
   })
