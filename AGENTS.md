@@ -48,7 +48,7 @@ pre-commit install              # gitleaks on commit
 - **Shared, tool-written files are merged, never replaced.** `~/.claude/settings.json`
   and Antigravity's `settings.json` use `modify_` + `merge-json` (repo keys win,
   nested objects merge, other keys kept, unchanged content returns the live
-  text). `CLAUDE.md`, Codex `AGENTS.md` and `.zprofile` use `ensure-line`
+  text). Claude `CLAUDE.md` (only a pointer to `AGENTS.md`, which Claude Code does not read globally on its own), Claude and Codex `AGENTS.md` and `.zprofile` use `ensure-line`
   because rtk and other installers append to them. In modify-templates and in
   templates they include, call shared templates with `includeTemplate`, not
   `template` (chezmoi does not define them there).
