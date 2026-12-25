@@ -1,5 +1,11 @@
 {
-  "effortLevel": "xhigh",
+  "pluginConfigs": {
+    "cc-plugin-agents-md@builtin": {
+      "options": { "instructionFiles": "claude-md-and-agents-md" }
+    }
+  },
+{{ if eq .chezmoi.os "windows" }}  "env": { "CLAUDE_CODE_USE_POWERSHELL_TOOL": "1" },
+{{ end }}  "effortLevel": "xhigh",
   "skipDangerousModePermissionPrompt": true,
   "theme": "dark",
   "switchModelsOnFlag": false,
@@ -12,9 +18,26 @@
       "Bash(rtk git push --force*)",
       "Bash(rtk git push -f*)",
       "Bash(rtk git push * --force*)",
-      "Bash(rtk git push * -f*)"
+      "Bash(rtk git push * -f*)",
+      "PowerShell(git push --force*)",
+      "PowerShell(git push -f*)",
+      "PowerShell(git push * --force*)",
+      "PowerShell(git push * -f*)",
+      "PowerShell(rtk git push --force*)",
+      "PowerShell(rtk git push -f*)",
+      "PowerShell(rtk git push * --force*)",
+      "PowerShell(rtk git push * -f*)"
     ],
-    "ask": ["Bash(git push *)", "Bash(rtk git push *)", "Bash(rm -rf *)"]
-  },
-  "statusLine": { "type": "command", "command": "\"{{ includeTemplate "python-path" . }}\" \"{{ .chezmoi.homeDir }}/.claude/statusline.py\"" }
+    "ask": [
+      "Bash(git push *)",
+      "Bash(rtk git push *)",
+      "Bash(rm -rf *)",
+      "PowerShell(git push *)",
+      "PowerShell(rtk git push *)",
+      "PowerShell(rm -rf *)",
+      "PowerShell(Remove-Item * -Recurse*)",
+      "PowerShell(Remove-Item -Recurse*)"
+    ]
+  }{{ if not (includeTemplate "own-statusline" .) }},
+  "statusLine": { "type": "command", "command": "\"{{ includeTemplate "python-path" . }}\" \"{{ .chezmoi.homeDir }}/.claude/statusline.py\"" }{{ end }}
 }

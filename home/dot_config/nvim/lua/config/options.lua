@@ -80,7 +80,7 @@ vim.opt.fillchars:append("diff:╱")
 -- For floating cmdline and messages
 local ok, ui2 = pcall(require, "vim._core.ui2")
 if ok then
-	ui2.enable({
+	local ui2_opts = {
 		enable = true,
 		msg = {
 			targets = {
@@ -111,12 +111,21 @@ if ok then
 				wmsg = "msg",
 				typed_cmd = "cmd",
 			},
-			cmd = { height = 0.5 },
 			dialog = { height = 0.5 },
-			msg = { height = 0.3, timeout = 5000 },
+			msg = { height = 0.3 },
 			pager = { height = 0.5 },
 		},
-	})
+	}
+	-- Neovim 0.13+ moved msg.msg.timeout and msg.cmd.height into 'messagesopt'.
+	if vim.fn.exists("+messagesopt") == 1 and pcall(function()
+		vim.opt.messagesopt:append("timeout:5000")
+	end) then
+		-- timeout configured via 'messagesopt'
+	else
+		ui2_opts.msg.cmd = { height = 0.5 }
+		ui2_opts.msg.msg.timeout = 5000
+	end
+	ui2.enable(ui2_opts)
 end
 
 -- Sync clipboard between OS and Neovim.

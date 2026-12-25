@@ -21,7 +21,7 @@ because the global venv is built on it.
 - `home/.chezmoidata/packages.yaml`: base packages per manager (apt, pacman, dnf, brew, scoop).
 - `home/.chezmoiscripts/`: `run_onchange_after_10-install-packages` (.sh + .ps1; Unix also installs mise and runs `mise install`), `20-windows-setup.ps1` (`XDG_CONFIG_HOME`, `$PROFILE` line), `30-register-claude-mods` (.sh + .ps1). Each script is a template wrapped in an OS guard, so it renders empty, and is skipped, elsewhere. `.ps1.tmpl` scripts have no BOM for the same reason.
 - `home/.chezmoiexternal.toml.tmpl`: Oh My Zsh + plugins, TPM, Linux Nerd Font.
-- `home/.chezmoitemplates/`: shared sources: `ENGINEERING.md`, `claude-settings.json`, `antigravity-settings.json`, and helpers `python-path`, `merge-json`, `ensure-line`, `mods-hash`.
+- `home/.chezmoitemplates/`: shared sources: `ENGINEERING.md`, `claude-settings.json`, `antigravity-settings.json`, and helpers `python-path`, `merge-json`, `ensure-line`, `mods-hash`, `disabled-mods`.
 - `home/dot_config/mise/config.toml`: every Unix CLI tool and runtime.
 - `home/dot_config/nvim/`: Neovim (`init.lua`, `lua/config/`, `lua/plugins/`, `after/lsp/`).
 - `home/dot_claude/mods/`: first-party Claude Code mods (`my-mods` folder marketplace).
@@ -48,7 +48,7 @@ pre-commit install              # gitleaks on commit
 - **Shared, tool-written files are merged, never replaced.** `~/.claude/settings.json`
   and Antigravity's `settings.json` use `modify_` + `merge-json` (repo keys win,
   nested objects merge, other keys kept, unchanged content returns the live
-  text). `CLAUDE.md`, Codex `AGENTS.md` and `.zprofile` use `ensure-line`
+  text). Claude `CLAUDE.md` (only a pointer to `AGENTS.md`, which Claude Code does not read globally on its own), Claude and Codex `AGENTS.md` and `.zprofile` use `ensure-line`
   because rtk and other installers append to them. In modify-templates and in
   templates they include, call shared templates with `includeTemplate`, not
   `template` (chezmoi does not define them there).
@@ -67,12 +67,14 @@ pre-commit install              # gitleaks on commit
   `*.ps1.tmpl` scripts are LF without a BOM.
 - **Comments are load-bearing:** keep platform gotchas and "don't do the obvious
   thing because X". Trim restatements only.
-- `~/.claude/rules/` (vault.md, orchestrator.md) belongs to other repos; never manage it here.
+- `~/.claude/rules/` belongs to other repos; never manage it here.
 
 ## Agents
 
 - `ENGINEERING.md` is the only shared agent content, deployed to `~/.claude`,
   `~/.codex`, `~/.gemini/antigravity-cli`, `~/.config/opencode`.
+- Antigravity's documented global rules file is `~/.gemini/AGENTS.md`. It includes
+  the files in `~/.gemini/antigravity-cli`; `GEMINI.md` beside it belongs to rtk.
 - The only plugins installed are this repo's Claude Code mods. No other
   plugins, marketplaces or hook tools.
 - Secrets: scaffolds only (`~/.secrets/env.sh`, `env.ps1`), never repo content.
