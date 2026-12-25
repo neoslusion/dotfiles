@@ -14,8 +14,11 @@ fi
 claude plugin marketplace add "$HOME/.claude/mods" >/dev/null 2>&1 || true
 claude plugin marketplace update my-mods >/dev/null \
     || { echo "claude mods: marketplace update failed" >&2; exit 0; }
+# Installing turns a mod on, so leave out the ones turned off here.
+disabled=" {{ template "disabled-mods" . }} "
 for manifest in "$HOME"/.claude/mods/*/.claude-plugin/plugin.json; do
     mod="$(basename "$(dirname "$(dirname "$manifest")")")"
+    [[ $disabled == *" $mod "* ]] && continue
     claude plugin install "$mod@my-mods" --scope user >/dev/null \
         || echo "claude mods: install of $mod failed" >&2
 done
