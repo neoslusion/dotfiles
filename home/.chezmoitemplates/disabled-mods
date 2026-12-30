@@ -1,0 +1,16 @@
+{{- /*
+  Names of the my-mods mods turned off in the live Claude settings, separated by
+  spaces. `claude plugin install` turns a mod back on, so the registration
+  scripts skip these. Turning a mod on again changes the script, which reruns it
+  and refreshes that mod.
+*/ -}}
+{{- $names := list -}}
+{{- $settings := joinPath .chezmoi.homeDir ".claude/settings.json" -}}
+{{- if stat $settings -}}
+{{-   range $id, $on := get (include $settings | fromJson) "enabledPlugins" | default dict -}}
+{{-     if and (kindIs "bool" $on) (not $on) (regexMatch "^[A-Za-z0-9._-]+@my-mods$" $id) -}}
+{{-       $names = append $names (trimSuffix "@my-mods" $id) -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- $names | join " " -}}

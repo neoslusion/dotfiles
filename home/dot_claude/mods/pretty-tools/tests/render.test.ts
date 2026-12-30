@@ -29,6 +29,17 @@ test('Read summaries use an inclusive range for the requested line count', () =>
     .toBe('src/main.ts (lines 10–14)')
 })
 
+test('MCP summaries surface the first string argument for readability', () => {
+  expect(summarize('mcp__docs__search', { query: 'install guide' }))
+    .toEqual({ name: 'docs › search', detail: 'install guide' })
+})
+
+test('Read renders as a single compact row with inline line count and no box border', async $ => {
+  const ui = await mount($, row('Read', { file_path: 'C:/repo/src/main.ts' }, { file: { numLines: 142 } }))
+  expect(await ui.find({ text: /…\/src\/main\.ts/ })).toBeDefined()
+  expect(await ui.find({ text: /142L/ })).toBeDefined()
+})
+
 test('a Bash block shows its description and output, not the raw command as the title', async $ => {
   const ui = await mount($, row(
     'Bash',

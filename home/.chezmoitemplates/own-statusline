@@ -1,0 +1,12 @@
+{{- /*
+  "true" when the live settings already run a status line other than the repo's
+  statusline.py, such as a compiled one. The repo then leaves that key alone, so
+  a machine-specific path never has to be written here.
+*/ -}}
+{{- $cmd := "" -}}
+{{- if .chezmoi.stdin -}}
+{{-   with get (.chezmoi.stdin | fromJson) "statusLine" -}}
+{{-     $cmd = get . "command" -}}
+{{-   end -}}
+{{- end -}}
+{{- if and $cmd (not (contains "statusline.py" $cmd)) -}}true{{- end -}}

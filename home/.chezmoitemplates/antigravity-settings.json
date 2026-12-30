@@ -1,7 +1,7 @@
-{
+{ {{- if not (includeTemplate "own-statusline" .) }}
   "statusLine": {
     "type": "command",
     "command": "{{ includeTemplate "python-path" . }} {{ .chezmoi.homeDir }}/.gemini/antigravity-cli/statusline.py",
     "enabled": true
-  }
+  }{{ end }}
 }

@@ -76,7 +76,7 @@ Run `pre-commit install` once per clone: it runs gitleaks on every commit.
     not removed from the live file. Claude's `permissions` lists deny force
     pushes and ask before `git push` or `rm -rf`; they replace the live lists,
     so add extra rules to the repo copy.
-  - `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.zprofile` only get
+  - `~/.claude/CLAUDE.md`, `~/.claude/AGENTS.md`, `~/.codex/AGENTS.md` and `~/.zprofile` only get
     their import or source line appended when it is missing.
 - `ENGINEERING.md` (shared engineering guidance) is deployed to every agent
   home from one copy in `home/.chezmoitemplates/`.

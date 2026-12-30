@@ -1,7 +1,7 @@
-export type ReplyStamp = number | null
+export type CacheReading = { expiresAt: number | null; ttl: '5m' | '1h'; tokens: number | null } | null
 
 declare module 'claude-code' {
   interface PluginState {
-    'cache-timer': { lastReplyAt: ReplyStamp; now: number }
+    'cache-timer': { reading: CacheReading; now: number }
   }
 }

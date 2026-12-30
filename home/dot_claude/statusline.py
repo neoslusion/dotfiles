@@ -1,60 +1,228 @@
 #!/usr/bin/env python3
-# Claude Code statusline: agent mark, model, atis flag, path, git, cost.
-# Claude re-runs this on every conversation event, so git results are cached
-# for a second.
+# Claude Code statusline — cross-platform fallback mirroring cc-statusline.rs.
+# Replaces context-meter's above-prompt band with one crisp bottom line:
+#   [✻ Model + atis] │ [Workspace  branch + git] │ [Context bar + tokens + cache] │ [5h/7d limits] │ [$cost]
 import json
 import os
-import subprocess
 import sys
 import time
 
-STATE_FILE = os.path.join(os.path.expanduser("~"), ".cache", "dotfiles", "claude-statusline.json")
-GIT_TTL_MS = 1000
 
-C_ICON, C_MODEL, C_PATH, C_BRANCH = 213, 255, 117, 114
-C_UNSTAGED, C_STAGED, C_UNTRACKED, C_COST = 214, 120, 245, 213
-C_SEP, C_ATIS = 240, 203
+def _cache_dir():
+    return os.environ.get("TEMP") or os.environ.get("TMP") or "/tmp"
 
 
-def fg(code, s):
-    return "\x1b[38;5;%dm%s\x1b[0m" % (code, s)
+def _find_git_dir(start_dir):
+    cur = start_dir
+    while True:
+        dot_git = os.path.join(cur, ".git")
+        if os.path.isdir(dot_git):
+            return cur, dot_git
+        if os.path.isfile(dot_git):
+            try:
+                with open(dot_git, "r", encoding="utf-8", errors="replace") as f:
+                    line = f.readline().strip()
+                if line.lower().startswith("gitdir:"):
+                    gd = line[7:].strip()
+                    if not os.path.isabs(gd):
+                        gd = os.path.normpath(os.path.join(cur, gd))
+                    if os.path.isdir(gd):
+                        return cur, gd
+            except Exception:
+                pass
+            return "", ""
+        parent = os.path.dirname(cur)
+        if not parent or parent == cur:
+            return "", ""
+        cur = parent
 
 
-def git(cwd, *args):
-    # --no-optional-locks: `git status` otherwise takes .git/index.lock to save
-    # its index refresh. On Windows the timeout hard-kills git, which then
-    # leaves that lock behind and breaks every later git command in the repo.
-    p = subprocess.run(["git", "--no-optional-locks", "-C", cwd] + list(args), capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", timeout=1)
-    return p.stdout if p.returncode == 0 else ""
+def _read_head_branch(git_dir):
+    try:
+        with open(os.path.join(git_dir, "HEAD"), "r", encoding="utf-8", errors="replace") as f:
+            head = f.readline().strip()
+        if head.startswith("ref: refs/heads/"):
+            return head[16:].strip(), False
+        if head.startswith("ref: "):
+            return head[5:].rsplit("/", 1)[-1], False
+        if len(head) >= 7:
+            return head[:7], True
+    except Exception:
+        pass
+    return "", False
 
 
-def read_git(cwd):
-    top = git(cwd, "rev-parse", "--show-toplevel").strip()
-    info = {"top": top, "branch": "", "staged": 0, "unstaged": 0, "untracked": 0}
-    if not top:
-        return info
-    for line in git(cwd, "status", "--porcelain=v2", "--branch").splitlines():
-        if line.startswith("# branch.head "):
-            info["branch"] = line[14:].strip()
-        elif line[:2] in ("1 ", "2 ", "u "):
-            xy = line[2:4]
-            info["staged"] += xy[0] != "."
-            info["unstaged"] += xy[1] != "."
-        elif line.startswith("? "):
-            info["untracked"] += 1
-    return info
+def _detect_git_op(git_dir):
+    if os.path.isdir(os.path.join(git_dir, "rebase-merge")) or os.path.isdir(os.path.join(git_dir, "rebase-apply")):
+        return "REBASE"
+    if os.path.isfile(os.path.join(git_dir, "MERGE_HEAD")):
+        return "MERGE"
+    if os.path.isfile(os.path.join(git_dir, "CHERRY_PICK_HEAD")):
+        return "CHERRY"
+    if os.path.isfile(os.path.join(git_dir, "REVERT_HEAD")):
+        return "REVERT"
+    if os.path.isfile(os.path.join(git_dir, "BISECT_LOG")):
+        return "BISECT"
+    return ""
 
 
-def read_atis(path, state):
-    # Claude Code logs {"type":"atis-latch","atis":"..."} into the transcript
-    # before each request; a non-empty value may mark a routing experiment.
-    # Transcripts reach many MB: scan only the tail, and only when it grew.
-    cache = state.get("atis") or {}
-    if cache.get("path") != path:
-        cache = {"path": path, "size": -1, "value": ""}
-    size = os.path.getsize(path)
-    if size != cache["size"]:
+def _count_stashes(git_dir):
+    base = git_dir
+    try:
+        common = os.path.join(git_dir, "commondir")
+        if os.path.isfile(common):
+            with open(common, "r", encoding="utf-8", errors="replace") as f:
+                rel = f.read().strip()
+            if rel:
+                base = rel if os.path.isabs(rel) else os.path.normpath(os.path.join(git_dir, rel))
+    except Exception:
+        pass
+    try:
+        with open(os.path.join(base, "logs", "refs", "stash"), "r", encoding="utf-8", errors="replace") as f:
+            return sum(1 for line in f if line.strip())
+    except Exception:
+        return 0
+
+
+def _stat_mtime_ns(path):
+    try:
+        return os.stat(path).st_mtime_ns
+    except Exception:
+        return 0
+
+
+def _get_git_info(norm_cwd):
+    empty = {
+        "top": "", "branch": "", "detached": False, "op": "", "ahead": 0, "behind": 0,
+        "staged": 0, "unstaged": 0, "untracked": 0, "conflicts": 0, "stashes": 0,
+    }
+    top, git_dir = _find_git_dir(norm_cwd)
+    if not git_dir:
+        return empty
+
+    head_branch, detached = _read_head_branch(git_dir)
+    op = _detect_git_op(git_dir)
+    stashes = _count_stashes(git_dir)
+    head_mt = _stat_mtime_ns(os.path.join(git_dir, "HEAD"))
+    idx_mt = _stat_mtime_ns(os.path.join(git_dir, "index"))
+    now = time.time()
+
+    cpath = os.path.join(_cache_dir(), "cc-statusline-git.json")
+    cache = {}
+    try:
+        with open(cpath, "r", encoding="utf-8") as f:
+            cache = json.load(f) or {}
+    except Exception:
+        cache = {}
+
+    key = norm_cwd.lower()
+    entry = cache.get(key)
+    if (
+        isinstance(entry, dict)
+        and entry.get("head_mt") == head_mt
+        and entry.get("idx_mt") == idx_mt
+        and (now - float(entry.get("ts", 0))) < 15.0
+    ):
+        return {
+            "top": top,
+            "branch": head_branch or entry.get("branch", ""),
+            "detached": detached,
+            "op": op,
+            "ahead": int(entry.get("ahead", 0)),
+            "behind": int(entry.get("behind", 0)),
+            "staged": int(entry.get("staged", 0)),
+            "unstaged": int(entry.get("unstaged", 0)),
+            "untracked": int(entry.get("untracked", 0)),
+            "conflicts": int(entry.get("conflicts", 0)),
+            "stashes": stashes,
+        }
+
+    branch = head_branch
+    ahead = behind = staged = unstaged = untracked = conflicts = 0
+    ok = False
+    try:
+        import subprocess
+        kwargs = {
+            "capture_output": True,
+            "text": True,
+            "timeout": 0.2,
+            "encoding": "utf-8",
+            "errors": "replace",
+        }
+        if os.name == "nt":
+            kwargs["creationflags"] = 0x08000000
+        p = subprocess.run(
+            ["git", "--no-optional-locks", "-C", norm_cwd, "status", "--porcelain=v2", "--branch"],
+            **kwargs,
+        )
+        if p.returncode == 0:
+            ok = True
+            for line in p.stdout.splitlines():
+                if line.startswith("# branch.head "):
+                    b = line[14:].strip()
+                    if b and b != "(detached)":
+                        branch = b
+                elif line.startswith("# branch.ab "):
+                    parts = line[12:].split()
+                    if len(parts) >= 2:
+                        ahead = int(parts[0].lstrip("+") or 0)
+                        behind = int(parts[1].lstrip("-") or 0)
+                elif line.startswith("1 ") or line.startswith("2 "):
+                    parts = line.split(" ", 3)
+                    if len(parts) >= 2 and len(parts[1]) >= 2:
+                        if parts[1][0] != ".":
+                            staged += 1
+                        if parts[1][1] != ".":
+                            unstaged += 1
+                elif line.startswith("u "):
+                    conflicts += 1
+                elif line.startswith("? "):
+                    untracked += 1
+    except Exception:
+        if isinstance(entry, dict):
+            ahead = int(entry.get("ahead", 0))
+            behind = int(entry.get("behind", 0))
+            staged = int(entry.get("staged", 0))
+            unstaged = int(entry.get("unstaged", 0))
+            untracked = int(entry.get("untracked", 0))
+            conflicts = int(entry.get("conflicts", 0))
+
+    if ok or not isinstance(entry, dict):
+        cache[key] = {
+            "ts": now, "head_mt": head_mt, "idx_mt": idx_mt, "branch": branch,
+            "ahead": ahead, "behind": behind, "staged": staged,
+            "unstaged": unstaged, "untracked": untracked, "conflicts": conflicts,
+        }
+        try:
+            tmp = f"{cpath}.{os.getpid()}.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(cache, f)
+            os.replace(tmp, cpath)
+        except Exception:
+            pass
+
+    return {
+        "top": top, "branch": branch, "detached": detached, "op": op,
+        "ahead": ahead, "behind": behind, "staged": staged,
+        "unstaged": unstaged, "untracked": untracked, "conflicts": conflicts, "stashes": stashes,
+    }
+
+
+def _read_atis(path):
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return ""
+    apath = os.path.join(_cache_dir(), "cc-statusline-atis.json")
+    try:
+        with open(apath, "r", encoding="utf-8") as f:
+            cached = json.load(f) or {}
+        if cached.get("path") == path and cached.get("size") == size:
+            return cached.get("value") or ""
+    except Exception:
+        pass
+    val = ""
+    try:
         with open(path, "rb") as f:
             f.seek(max(0, size - 262144))
             tail = f.read().decode("utf-8", "replace")
@@ -62,95 +230,226 @@ def read_atis(path, state):
         if i >= 0:
             end = tail.find("\n", i)
             line = tail[tail.rfind("\n", 0, i) + 1:end if end >= 0 else None]
+            val = json.loads(line).get("atis") or ""
+    except Exception:
+        pass
+    try:
+        tmp = f"{apath}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"path": path, "size": size, "value": val}, f)
+        os.replace(tmp, apath)
+    except Exception:
+        pass
+    return val
+
+
+def _fmt_tokens(n):
+    if n >= 1_000_000:
+        m = n / 1_000_000.0
+        return f"{round(m)}M" if abs(m - round(m)) < 0.05 else f"{m:.1f}M"
+    if n >= 1_000:
+        k = n / 1_000.0
+        return f"{round(k)}k" if (k >= 100 or abs(k - round(k)) < 0.05) else f"{k:.1f}k"
+    return str(int(n))
+
+
+def _fmt_duration(secs):
+    secs = int(secs)
+    if secs < 60:
+        return "<1m"
+    if secs < 3600:
+        return f"{(secs + 30) // 60}m"
+    if secs < 86400:
+        return f"{(secs + 1800) // 3600}h"
+    return f"{(secs + 43200) // 86400}d"
+
+
+def _context_bar(pct, width):
+    clamped = max(0.0, min(100.0, float(pct)))
+    units = clamped / 100.0 * width
+    filled = int(units)
+    frac = units - filled
+    return "".join(
+        "\u25B0" if (i < filled or (i == filled and frac >= 0.45 and filled < width)) else "\u25B1"
+        for i in range(width)
+    )
+
+
+def _shorten_model(name):
+    s = name[7:] if name.startswith("Claude ") else name
+    idx = s.find(" (")
+    return s[:idx] if idx >= 0 else s
+
+
+def _format_workspace(cwd, base_dir):
+    norm_cwd = os.path.normpath(cwd)
+    leaf = os.path.basename(norm_cwd) or norm_cwd
+    if base_dir:
+        norm_base = os.path.normpath(base_dir)
+        if norm_cwd.lower() != norm_base.lower():
             try:
-                cache["value"] = json.loads(line).get("atis") or ""
-            except ValueError:
+                rel = os.path.relpath(norm_cwd, norm_base)
+                if not rel.startswith(".."):
+                    proj_name = os.path.basename(norm_base)
+                    rel_s = rel.replace("\\", "/")
+                    if proj_name and rel_s and rel_s != ".":
+                        return f"{proj_name}/{rel_s}" if len(rel_s) <= 24 else f"{proj_name}/.../{leaf}"
+            except Exception:
                 pass
-        cache["size"] = size
-    state["atis"] = cache
-    return cache["value"]
-
-
-def short_path(cwd, top):
-    out = cwd
-    if top:
-        cwd_n = os.path.normpath(cwd)
-        top_n = os.path.normpath(top)
-        leaf = os.path.basename(top_n)
-        if os.path.normcase(cwd_n) == os.path.normcase(top_n):
-            out = leaf
-        elif os.path.normcase(cwd_n).startswith(os.path.normcase(top_n) + os.sep):
-            out = leaf + "↳" + cwd_n[len(top_n) + 1:]
-    if len(out) > 40:
-        out = "…" + out[-39:]
-    return out
+    return leaf
 
 
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    j = json.loads(sys.stdin.read() or "{}")
 
     try:
-        with open(STATE_FILE, encoding="utf-8") as f:
-            state = json.load(f)
-    except (OSError, ValueError):
-        state = {}
+        j = json.loads(sys.stdin.read() or "{}")
+        if not isinstance(j, dict):
+            j = {}
+    except Exception:
+        j = {}
 
+    def fg(code, s):
+        return f"\x1b[38;5;{code}m{s}\x1b[0m"
+
+    def fg_bold(code, s):
+        return f"\x1b[1;38;5;{code}m{s}\x1b[0m"
+
+    cols = int(j.get("terminal_width") or os.environ.get("COLUMNS") or 140)
+    is_wide = cols >= 135
+    is_narrow = cols < 100
+    sep = f" {fg(238, '\u2502')} "
+
+    # 1. Identity: Claude ✻ fused with Model (+ atis)
     model = j.get("model") or {}
-    model_name = model.get("display_name") or model.get("id") or "claude"
-    cwd = (j.get("workspace") or {}).get("current_dir") or j.get("cwd") or os.getcwd()
+    raw_model = (model.get("display_name") or model.get("id") or "Claude") if isinstance(model, dict) else "Claude"
+    model_label = _shorten_model(raw_model) if is_narrow else raw_model
+    id_seg = f"{fg(213, '\u273B')} {fg(255, model_label)}"
 
-    now_ms = int(time.time() * 1000)
-    if state.get("gitDir") == cwd and now_ms - int(state.get("gitAt") or 0) < GIT_TTL_MS:
-        gi = state.get("git") or {}
-    else:
-        try:
-            gi = read_git(cwd)
-        except (OSError, subprocess.SubprocessError):
-            gi = {}
-        state.update(gitDir=cwd, gitAt=now_ms, git=gi)
-
-    segs = [fg(C_ICON, "✻"), fg(C_MODEL, model_name)]
     transcript = j.get("transcript_path")
-    if transcript:
-        try:
-            atis = read_atis(transcript, state)
-        except OSError:
-            atis = ""
+    if isinstance(transcript, str) and transcript:
+        atis = _read_atis(transcript)
         if atis:
-            segs.append(fg(C_ATIS, "atis:" + atis[:6]))
-    segs.append(fg(C_PATH, short_path(cwd, gi.get("top", ""))))
+            id_seg += " " + fg_bold(203, f"atis:{atis[:6]}")
 
-    branch = gi.get("branch")
-    if branch:
-        seg = fg(C_BRANCH, " " + branch)
-        if gi.get("unstaged"):
-            seg += fg(C_UNSTAGED, " *%d" % gi["unstaged"])
-        if gi.get("staged"):
-            seg += fg(C_STAGED, " +%d" % gi["staged"])
-        if gi.get("untracked"):
-            seg += fg(C_UNTRACKED, " ?%d" % gi["untracked"])
-        segs.append(seg)
+    # 2. Workspace + Git
+    ws = j.get("workspace") or {}
+    cwd = (ws.get("current_dir") if isinstance(ws, dict) else None) or j.get("cwd") or os.getcwd()
+    norm_cwd = os.path.normpath(cwd)
+    git = _get_git_info(norm_cwd)
+    base_dir = (ws.get("project_dir") if isinstance(ws, dict) else None) or git.get("top") or ""
+    path_label = (os.path.basename(norm_cwd) or norm_cwd) if is_narrow else _format_workspace(norm_cwd, base_dir)
+    repo_seg = fg(117, path_label)
 
-    # Context use is drawn by the context-meter mod's band above the prompt.
-    usd = (j.get("cost") or {}).get("total_cost_usd")
-    if usd is not None:
-        segs.append(fg(C_COST, "$%.2f" % float(usd)))
+    if git.get("branch"):
+        bdisp = f"@{git['branch']}" if git["detached"] else git["branch"]
+        bcol = 203 if (git["conflicts"] > 0 or git["op"]) else (214 if git["detached"] else 114)
+        repo_seg += " " + fg(bcol, f"\uE0A0 {bdisp}")
+        if git["op"]:
+            repo_seg += fg_bold(203, f" !{git['op']}")
+        if git["conflicts"] > 0:
+            repo_seg += fg_bold(203, f" !{git['conflicts']}")
+        if git["unstaged"] > 0:
+            repo_seg += fg(214, f" *{git['unstaged']}")
+        if git["staged"] > 0:
+            repo_seg += fg(120, f" +{git['staged']}")
+        if not is_narrow and git["untracked"] > 0:
+            repo_seg += fg(245, f" ?{git['untracked']}")
+        if not is_narrow:
+            if git["ahead"] > 0:
+                repo_seg += fg(114, f" \u2191{git['ahead']}")
+            if git["behind"] > 0:
+                repo_seg += fg(203, f" \u2193{git['behind']}")
+            if is_wide and git["stashes"] > 0:
+                repo_seg += fg(75, f" \u2261{git['stashes']}")
 
-    try:
-        os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
-        with open(STATE_FILE, "w", encoding="utf-8") as f:
-            json.dump(state, f)
-    except OSError:
-        pass
+    # 3. Context Window
+    ctx_seg = ""
+    ctx = j.get("context_window") or {}
+    if isinstance(ctx, dict) and ctx.get("used_percentage") is not None:
+        try:
+            used_pct = float(ctx["used_percentage"])
+            win_size = int(ctx.get("context_window_size") or 0)
+            cc = 203 if used_pct >= 85 else (214 if used_pct >= 65 else 114)
+            pct_txt = fg_bold(cc, f"{used_pct:.1f}%") if used_pct >= 85 else fg(cc, f"{used_pct:.1f}%")
+            if is_narrow:
+                ctx_seg = pct_txt
+            else:
+                bar = fg(cc, _context_bar(used_pct, 6 if is_wide else 5))
+                detail = ""
+                cur_u = ctx.get("current_usage") if isinstance(ctx.get("current_usage"), dict) else None
+                if is_wide and win_size > 0:
+                    used_tok = 0
+                    if cur_u:
+                        used_tok = int(cur_u.get("input_tokens") or 0) + int(cur_u.get("cache_read_input_tokens") or 0) + int(cur_u.get("cache_creation_input_tokens") or 0)
+                    if used_tok <= 0:
+                        used_tok = round((used_pct / 100.0) * win_size)
+                    detail += fg(245, f" {_fmt_tokens(used_tok)}/{_fmt_tokens(win_size)}")
+                elif win_size > 0:
+                    detail += fg(245, f"/{_fmt_tokens(win_size)}")
+                if is_wide and cur_u:
+                    inp = int(cur_u.get("input_tokens") or 0)
+                    cr = int(cur_u.get("cache_read_input_tokens") or 0)
+                    if cr > 0 and (inp + cr) > 0:
+                        detail += fg(244, f" \u21BA{round(cr * 100 / (inp + cr))}%")
+                ctx_seg = f"{bar} {pct_txt}{detail}"
+        except Exception:
+            pass
 
-    sys.stdout.write((" " + fg(C_SEP, "") + " ").join(segs) + "\n")
+    # 4. Rate Limits
+    rate_seg = ""
+    rl = j.get("rate_limits")
+    if isinstance(rl, dict):
+        now = int(time.time())
+        rparts = []
+        for key, lbl in (("five_hour", "5h"), ("seven_day", "7d")):
+            b = rl.get(key)
+            if isinstance(b, dict) and b.get("used_percentage") is not None:
+                try:
+                    pct_i = max(0, min(100, round(float(b["used_percentage"]))))
+                    col = 203 if pct_i >= 80 else (214 if pct_i >= 50 else 114)
+                    txt = f"{lbl} {pct_i}%"
+                    if not is_narrow and b.get("resets_at") is not None:
+                        ra = round(float(b["resets_at"]))
+                        if ra > now:
+                            txt += f"\u00B7{_fmt_duration(ra - now)}"
+                    rparts.append(fg_bold(col, txt) if pct_i >= 80 else fg(col, txt))
+                except Exception:
+                    pass
+        if rparts:
+            rate_seg = " ".join(rparts)
+
+    # 5. Cost
+    cost_seg = ""
+    if not is_narrow:
+        cost = j.get("cost") or {}
+        if isinstance(cost, dict):
+            usd = cost.get("total_cost_usd") if cost.get("total_cost_usd") is not None else cost.get("total_usd")
+            if usd is not None:
+                try:
+                    v = float(usd)
+                    if v >= 0.005:
+                        cost_seg = fg(213, f"${v:.2f}")
+                except Exception:
+                    pass
+
+    segs = [id_seg, repo_seg]
+    for s in (ctx_seg, rate_seg, cost_seg):
+        if s:
+            segs.append(s)
+
+    sys.stdout.write(sep.join(segs) + "\n")
+    sys.stdout.flush()
 
 
 if __name__ == "__main__":
     try:
         main()
     except Exception:
-        # A statusline must never surface a traceback inside the agent's UI.
-        sys.stdout.write("claude\n")
+        try:
+            sys.stdout.write("claude\n")
+            sys.stdout.flush()
+        except Exception:
+            pass
+    sys.exit(0)

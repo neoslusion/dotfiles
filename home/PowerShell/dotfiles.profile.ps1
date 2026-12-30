@@ -31,19 +31,51 @@ if ([IO.Directory]::Exists($dotfilesLocalBin) -and ($env:Path -notlike "*$dotfil
     $env:Path = "$dotfilesLocalBin;" + $env:Path
 }
 
-# Scoop's shim adds measurable process-start overhead for the Atuin hook.
-# Put the pinned app directory first when it exists; Scoop updates preserve it.
-$dotfilesAtuinBin = "$HOME\scoop\apps\atuin\current"
-if ([IO.File]::Exists("$dotfilesAtuinBin\atuin.exe") -and
-    ($env:Path -notlike "*$dotfilesAtuinBin*")) {
-    $env:Path = "$dotfilesAtuinBin;" + $env:Path
+# Bypass Scoop's .exe shims for frequently spawned CLIs (and tools invoked by
+# Neovim such as git, rg, fd, and win32yank). Each shim adds an extra Windows
+# CreateProcess that endpoint security inspects. Scoop updates preserve the
+# `current` junctions; missing apps silently fall back to scoop\shims.
+$dotfilesScoopApps = "$HOME\scoop\apps"
+if ([IO.Directory]::Exists($dotfilesScoopApps)) {
+    $dotfilesDirectBins = [System.Collections.Generic.List[string]]::new()
+    foreach ($entry in @(
+        @('pwsh\current',          'pwsh.exe'),
+        @('git\current\cmd',       'git.exe'),
+        @('eza\current',           'eza.exe'),
+        @('bat\current',           'bat.exe'),
+        @('ripgrep\current',       'rg.exe'),
+        @('fd\current',            'fd.exe'),
+        @('fzf\current',           'fzf.exe'),
+        @('zoxide\current',        'zoxide.exe'),
+        @('neovim\current\bin',    'nvim.exe'),
+        @('lazygit\current',       'lazygit.exe'),
+        @('rtk\current',           'rtk.exe'),
+        @('delta\current',         'delta.exe'),
+        @('gh\current\bin',        'gh.exe'),
+        @('jq\current',            'jq.exe'),
+        @('yazi\current',          'yazi.exe'),
+        @('chezmoi\current',       'chezmoi.exe'),
+        @('uv\current',            'uv.exe'),
+        @('win32yank\current',     'win32yank.exe'),
+        @('tree-sitter\current',   'tree-sitter.exe'),
+        @('atuin\current',         'atuin.exe'),
+        @('everything-cli\current','es.exe')
+    )) {
+        $dir = "$dotfilesScoopApps\$($entry[0])"
+        if ([IO.File]::Exists("$dir\$($entry[1])") -and ($env:Path -notlike "*$dir*")) {
+            $dotfilesDirectBins.Add($dir)
+        }
+    }
+    if ($dotfilesDirectBins.Count -gt 0) {
+        $env:Path = ($dotfilesDirectBins -join ';') + ';' + $env:Path
+    }
 }
 
 # Cache command lookups: the profile probes the same tools repeatedly, and
 # PATH resolution on this Windows host is not free. One batched probe keeps
 # startup work proportional to the profile, not to the number of call sites.
 $dotfilesCommandCache = @{}
-$dotfilesToolNames = @('atuin', 'bat', 'eza', 'git', 'lazygit', 'nvim', 'starship', 'zoxide')
+$dotfilesToolNames = @('bat', 'eza', 'git', 'lazygit', 'nvim', 'zoxide')
 foreach ($toolName in $dotfilesToolNames) { $dotfilesCommandCache[$toolName] = $null }
 # Restrict to applications: missing optional tools must not trigger module
 # auto-discovery. ApplicationInfo.Name includes .exe, unlike our lookup keys.
@@ -59,27 +91,6 @@ function Get-DotfilesCommand {
     return $dotfilesCommandCache[$Name]
 }
 
-function Set-DotfilesGitPrefix {
-    param($Command)
-
-    if ($env:EXEPATH -or -not $Command) { return }
-    $root = [IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($Command.Source))
-    if ($Command.Source -eq "$HOME\scoop\shims\git.exe") { $root = "$HOME\scoop\apps\git\current" }
-    $architectures = @('mingw64', 'mingw32', 'clangarm64')
-    if ([IO.Path]::GetFileName($root) -in $architectures) { $root = [IO.Path]::GetDirectoryName($root) }
-    foreach ($architecture in $architectures) {
-        if ([IO.Directory]::Exists([IO.Path]::Combine($root, $architecture, 'libexec', 'git-core'))) {
-            # gitoxide otherwise spawns git to discover its installation prefix
-            # on EACH Starship render. EXEPATH is the Git Bash hint for this same
-            # native layout; configuration and repository discovery stay intact.
-            $env:EXEPATH = $root
-            return
-        }
-    }
-}
-Set-DotfilesGitPrefix (Get-DotfilesCommand 'git')
-
-$dotfilesAtuinCommand = Get-DotfilesCommand 'atuin'
 $dotfilesZoxideCommand = Get-DotfilesCommand 'zoxide'
 if ($dotfilesZoxideCommand) {
     $dotfilesZoxideBin = [IO.Path]::GetDirectoryName($dotfilesZoxideCommand.Source)
@@ -89,22 +100,40 @@ if ($dotfilesZoxideCommand) {
     }
 }
 
-# --- PSReadLine (zsh-vi-mode + zsh-autosuggestions analogue) ---
-# History prediction searches the entire history while typing. Atuin owns
-# Ctrl+R, so prediction is unnecessary and adds latency on every keystroke.
+# --- PSReadLine (zsh-vi-mode + history ListView prediction) ---
+# History prediction runs in-process on a background thread (0 .exe spawns),
+# so it adds no process-hook latency while showing matching commands below.
+# Press F2 to toggle between ListView and InlineView.
 $dotfilesInteractive = -not [Console]::IsOutputRedirected
+$script:dotfilesViMode = 'Insert'
+$script:dotfilesInViToggle = $false
 if ($dotfilesInteractive) {
     try {
-        Set-PSReadLineOption -EditMode Vi -PredictionSource None -PredictionViewStyle InlineView -BellStyle None
+        $psrlOptions = @{
+            EditMode            = 'Vi'
+            PredictionSource    = 'History'
+            PredictionViewStyle = 'ListView'
+            BellStyle           = 'None'
+            ViModeIndicator     = 'Script'
+            ViModeChangeHandler = {
+                param($mode)
+                $script:dotfilesViMode = $mode.ToString()
+                $script:dotfilesInViToggle = $true
+                [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
+            }
+        }
+        Set-PSReadLineOption @psrlOptions
     } catch { }
 }
 
-# --- fzf keybindings (Ctrl+T files, Alt+C fuzzy-cd) ---
-# Importing PSFzf costs ~300 ms (module files live on OneDrive) — defer to the
-# first chord press. Ctrl+R remains Atuin's history search.
+# --- fzf keybindings (Ctrl+R history, Ctrl+T files, Alt+C fuzzy-cd) ---
+# Importing PSFzf costs ~300 ms — defer to the first chord press. Ctrl+R
+# searches native PSReadLine history via fzf instead of Atuin's per-command
+# hooks (which spawn atuin.exe twice on every Enter).
 if ($dotfilesInteractive) {
     try {
         $dotfilesPsFzfChords = @{
+            'Ctrl+r' = 'Invoke-FzfPsReadlineHandlerHistory'
             'Ctrl+t' = 'Invoke-FzfPsReadlineHandlerProvider'
             'Alt+c'  = 'Invoke-FzfPsReadlineHandlerSetLocation'
         }
@@ -113,10 +142,7 @@ if ($dotfilesInteractive) {
             Set-PSReadLineKeyHandler -Key $entry.Key -BriefDescription 'PSFzf (lazy)' -ScriptBlock {
                 Import-Module PSFzf -ErrorAction SilentlyContinue
                 if (Get-Command Set-PsFzfOption -ErrorAction SilentlyContinue) {
-                    Set-PsFzfOption @{
-                        PSReadlineChordProvider    = 'Ctrl+t'
-                        PSReadlineChordSetLocation = 'Alt+c'
-                    }
+                    Set-PsFzfOption -PSReadlineChordReverseHistory 'Ctrl+r' -PSReadlineChordProvider 'Ctrl+t' -PSReadlineChordSetLocation 'Alt+c'
                     if (Get-Command $handlerName -ErrorAction SilentlyContinue) { & $handlerName }
                 }
             }.GetNewClosure()
@@ -226,61 +252,313 @@ function Get-DotfilesInitScript {
     return $cache
 }
 
-function Get-DotfilesStarshipConfig {
-    param([string]$Source, [string]$Cache)
+# --- Pure-.NET Git discovery (shared by prompt + zero-spawn git completion) ---
+function Resolve-DotfilesGitDir {
+    param([string]$StartPath)
 
-    $config = [IO.FileInfo]::new($Source)
-    if (-not $config.Exists) { return $null }
-    $identity = "# dotfiles-source: $($config.FullName)|$($config.Length)|$($config.LastWriteTimeUtc.Ticks)"
-    if (-not [IO.File]::Exists($Cache) -or
-        -not [IO.File]::ReadAllText($Cache).StartsWith("$identity`r`n")) {
-        # A false `when` still spawns sh. Omit the already-hidden Windows dirty
-        # module from the format so Starship never evaluates it. The shared
-        # source stays untouched, including the Linux dirty indicator.
-        $text = [IO.File]::ReadAllText($Source).Replace('${custom.git_dirty}', '')
-        Set-DotfilesCache $Cache "$identity`r`n$text"
+    $dir = $StartPath
+    while ($dir) {
+        $candidate = [IO.Path]::Combine($dir, '.git')
+        if ([IO.Directory]::Exists($candidate)) {
+            return $candidate
+        }
+        if ([IO.File]::Exists($candidate)) {
+            $line = [IO.File]::ReadLines($candidate) | Select-Object -First 1
+            if ($line -and $line.StartsWith('gitdir:')) {
+                $rel = $line.Substring(7).Trim()
+                if ([IO.Path]::IsPathRooted($rel)) { return $rel }
+                return [IO.Path]::GetFullPath([IO.Path]::Combine($dir, $rel))
+            }
+        }
+        $parent = [IO.Path]::GetDirectoryName($dir)
+        if ($parent -eq $dir) { break }
+        $dir = $parent
     }
-    return $Cache
+    return $null
 }
 
-# --- Prompt + smart cd (must come last: hooks the prompt function) ---
+# --- Zero-spawn Git Tab completion (subcommands, branches, remotes, tags) ---
+if ($dotfilesInteractive -and (Get-DotfilesCommand 'git')) {
+    $script:dotfilesGitCommands = @(
+        'add', 'am', 'apply', 'bisect', 'blame', 'branch', 'checkout',
+        'cherry-pick', 'clean', 'clone', 'commit', 'config', 'describe',
+        'diff', 'fetch', 'grep', 'init', 'log', 'merge', 'mv', 'pull',
+        'push', 'rebase', 'reflog', 'remote', 'reset', 'restore', 'revert',
+        'rm', 'show', 'stash', 'status', 'submodule', 'switch', 'tag', 'worktree'
+    )
+    $script:dotfilesGitSubcommands = @{
+        stash     = @('push', 'pop', 'apply', 'list', 'show', 'drop', 'clear', 'branch')
+        remote    = @('-v', 'add', 'remove', 'rename', 'set-url', 'show', 'prune', 'get-url')
+        worktree  = @('add', 'list', 'lock', 'move', 'prune', 'remove', 'repair', 'unlock')
+        submodule = @('add', 'status', 'init', 'deinit', 'update', 'sync', 'foreach')
+        bisect    = @('start', 'bad', 'good', 'reset', 'skip', 'log', 'replay', 'run')
+    }
+    $script:dotfilesGitRefCommands = [System.Collections.Generic.HashSet[string]]::new(
+        [string[]]@('checkout', 'switch', 'branch', 'merge', 'rebase', 'diff', 'log', 'show', 'reset', 'cherry-pick', 'push', 'pull', 'fetch', 'worktree', 'revert')
+    )
+
+    Register-ArgumentCompleter -Native -CommandName git -ScriptBlock {
+        param($wordToComplete, $commandAst, $cursorPosition)
+
+        $elements = $commandAst.CommandElements
+        $tokens = [System.Collections.Generic.List[string]]::new()
+        for ($i = 1; $i -lt $elements.Count; $i++) {
+            $text = $elements[$i].Extent.Text
+            if ($elements[$i].Extent.EndOffset -lt $cursorPosition) {
+                $tokens.Add($text)
+            }
+        }
+
+        # First non-flag token is the git subcommand.
+        $sub = $null
+        foreach ($t in $tokens) {
+            if (-not $t.StartsWith('-')) { $sub = $t; break }
+        }
+
+        if (-not $sub) {
+            foreach ($cmd in $script:dotfilesGitCommands) {
+                if ($cmd.StartsWith($wordToComplete, [StringComparison]::OrdinalIgnoreCase)) {
+                    [System.Management.Automation.CompletionResult]::new($cmd, $cmd, 'ParameterValue', $cmd)
+                }
+            }
+            return
+        }
+
+        if ($tokens.Count -eq 1 -and $script:dotfilesGitSubcommands.ContainsKey($sub)) {
+            foreach ($sc in $script:dotfilesGitSubcommands[$sub]) {
+                if ($sc.StartsWith($wordToComplete, [StringComparison]::OrdinalIgnoreCase)) {
+                    [System.Management.Automation.CompletionResult]::new($sc, $sc, 'ParameterValue', $sc)
+                }
+            }
+            return
+        }
+
+        if ($script:dotfilesGitRefCommands.Contains($sub) -and -not $wordToComplete.StartsWith('-')) {
+            $loc = $executionContext.SessionState.Path.CurrentLocation
+            if ($loc.Provider.Name -ne 'FileSystem') { return }
+            $gitDir = Resolve-DotfilesGitDir $loc.ProviderPath
+            if (-not $gitDir) { return }
+
+            # Worktrees store shared refs in commondir.
+            $commonDir = $gitDir
+            $commonFile = [IO.Path]::Combine($gitDir, 'commondir')
+            if ([IO.File]::Exists($commonFile)) {
+                $rel = ([IO.File]::ReadAllText($commonFile)).Trim()
+                $commonDir = if ([IO.Path]::IsPathRooted($rel)) { $rel } else { [IO.Path]::GetFullPath([IO.Path]::Combine($gitDir, $rel)) }
+            }
+
+            $refs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            foreach ($bucket in @('heads', 'remotes', 'tags')) {
+                $refRoot = [IO.Path]::Combine($commonDir, 'refs', $bucket)
+                if ([IO.Directory]::Exists($refRoot)) {
+                    $prefixLen = $refRoot.Length + 1
+                    foreach ($file in [IO.Directory]::EnumerateFiles($refRoot, '*', [IO.SearchOption]::AllDirectories)) {
+                        $name = $file.Substring($prefixLen).Replace('\', '/')
+                        if ($bucket -eq 'remotes') {
+                            $slash = $name.IndexOf('/')
+                            if ($slash -gt 0) {
+                                $null = $refs.Add($name.Substring(0, $slash))
+                                if (-not $name.EndsWith('/HEAD')) { $null = $refs.Add($name) }
+                            }
+                        } else {
+                            $null = $refs.Add($name)
+                        }
+                    }
+                }
+            }
+            $packed = [IO.Path]::Combine($commonDir, 'packed-refs')
+            if ([IO.File]::Exists($packed)) {
+                foreach ($line in [IO.File]::ReadLines($packed)) {
+                    if ($line.Length -lt 42 -or $line[0] -eq '#' -or $line[0] -eq '^') { continue }
+                    $sp = $line.IndexOf(' ')
+                    if ($sp -lt 0) { continue }
+                    $ref = $line.Substring($sp + 1)
+                    if ($ref.StartsWith('refs/heads/')) { $null = $refs.Add($ref.Substring(11)) }
+                    elseif ($ref.StartsWith('refs/tags/')) { $null = $refs.Add($ref.Substring(10)) }
+                    elseif ($ref.StartsWith('refs/remotes/') -and -not $ref.EndsWith('/HEAD')) {
+                        $r = $ref.Substring(13)
+                        $null = $refs.Add($r)
+                        $slash = $r.IndexOf('/')
+                        if ($slash -gt 0) { $null = $refs.Add($r.Substring(0, $slash)) }
+                    }
+                }
+            }
+            $null = $refs.Add('HEAD')
+
+            foreach ($r in ($refs | Sort-Object)) {
+                if ($r.StartsWith($wordToComplete, [StringComparison]::OrdinalIgnoreCase)) {
+                    [System.Management.Automation.CompletionResult]::new($r, $r, 'ParameterValue', $r)
+                }
+            }
+        }
+    }
+}
+
+# --- Prompt + smart cd (pure PowerShell Tokyo Night Robbyrussell; 0 .exe spawns) ---
 # ~/.cache/dotfiles is delete-safe: it rebuilds on the next shell start.
 # Dot-source at script scope: loading inside a helper would scope away definitions.
 $dotfilesCacheDir = "$HOME\.cache\dotfiles"
 
-if ($dotfilesInteractive -and (Get-DotfilesCommand 'starship')) {
-    $windowsConfig = "$dotfilesCacheDir\starship-windows.toml"
-    # Honor an explicit user config; inherited dotfiles cache paths still refresh
-    # from the managed source when starting a nested PowerShell session.
-    if (-not $env:STARSHIP_CONFIG -or $env:STARSHIP_CONFIG -eq $windowsConfig) {
-        $renderedConfig = Get-DotfilesStarshipConfig "$HOME\.config\starship.toml" $windowsConfig
-        if ($renderedConfig) { $env:STARSHIP_CONFIG = $renderedConfig }
-    }
-    $env:STARSHIP_GIT_DIRTY_SKIP = "1"
-    # Report cwd to the terminal (OSC 7)
-    function Invoke-Starship-PreCommand {
-        $loc = $executionContext.SessionState.Path.CurrentLocation
-        if ($loc.Provider.Name -eq 'FileSystem') {
-            $esc = [char]27
-            $path = $loc.ProviderPath -replace '\\', '/'
-            $Host.UI.Write("$esc]7;file://$env:COMPUTERNAME/$path$esc\")
+if ($dotfilesInteractive) {
+    $script:dotfilesEsc = [char]27
+    $script:dotfilesCReset  = "$($script:dotfilesEsc)[0m"
+    $script:dotfilesCGreen  = "$($script:dotfilesEsc)[1;38;2;158;206;106m"
+    $script:dotfilesCRed    = "$($script:dotfilesEsc)[1;38;2;247;118;142m"
+    $script:dotfilesCPurple = "$($script:dotfilesEsc)[1;38;2;187;154;247m"
+    $script:dotfilesCCyan   = "$($script:dotfilesEsc)[1;38;2;125;207;255m"
+    $script:dotfilesCBlue   = "$($script:dotfilesEsc)[1;38;2;122;162;247m"
+    $script:dotfilesCMuted  = "$($script:dotfilesEsc)[38;2;86;95;137m"
+    $script:dotfilesArrow   = [char]0x279C
+    $script:dotfilesViSym   = [char]0x276E
+    $script:dotfilesEllip   = [char]0x2026
+    $script:dotfilesLastHistId = -1
+    $script:dotfilesLastOk = $true
+    $script:dotfilesLastDuration = ''
+
+    function global:prompt {
+        $origDollarQuestion = $?
+        $origLastExitCode = $global:LASTEXITCODE
+
+        if ($script:dotfilesInViToggle) {
+            $script:dotfilesInViToggle = $false
+            $ok = $script:dotfilesLastOk
+            $durText = $script:dotfilesLastDuration
+        } else {
+            # In PowerShell 7+, both cmdlet failures and non-zero native exits set $? = $false,
+            # while a subsequent succeeding cmdlet resets $? = $true without clearing $LASTEXITCODE.
+            $ok = $origDollarQuestion
+            $script:dotfilesLastOk = $ok
+            $durText = ''
+            $lastCmd = Get-History -Count 1 -ErrorAction SilentlyContinue
+            if ($lastCmd -and $lastCmd.Id -ne $script:dotfilesLastHistId) {
+                $script:dotfilesLastHistId = $lastCmd.Id
+                $ms = [int]($lastCmd.EndExecutionTime - $lastCmd.StartExecutionTime).TotalMilliseconds
+                if ($ms -ge 1000) {
+                    $ts = [TimeSpan]::FromMilliseconds($ms)
+                    if ($ts.TotalHours -ge 1) {
+                        $durText = "$([int][Math]::Floor($ts.TotalHours))h$($ts.Minutes)m$($ts.Seconds)s"
+                    } elseif ($ts.TotalMinutes -ge 1) {
+                        $durText = "$($ts.Minutes)m$($ts.Seconds)s"
+                    } else {
+                        $durText = "$($ts.Seconds)s"
+                    }
+                }
+            }
+            $script:dotfilesLastDuration = $durText
         }
+
+        $sb = [System.Text.StringBuilder]::new(128)
+        $loc = $executionContext.SessionState.Path.CurrentLocation
+        $isFs = ($loc.Provider.Name -eq 'FileSystem')
+
+        # Report cwd to the terminal (OSC 7)
+        if ($isFs) {
+            $oscPath = $loc.ProviderPath.Replace('\', '/')
+            $null = $sb.Append("$($script:dotfilesEsc)]7;file://$env:COMPUTERNAME/$oscPath$($script:dotfilesEsc)\")
+        }
+
+        # Character (Vi command mode -> purple ❮, otherwise green/red ➜)
+        if ($script:dotfilesViMode -eq 'Command') {
+            $null = $sb.Append($script:dotfilesCPurple).Append($script:dotfilesViSym).Append($script:dotfilesCReset).Append(' ')
+        } elseif ($ok) {
+            $null = $sb.Append($script:dotfilesCGreen).Append($script:dotfilesArrow).Append($script:dotfilesCReset).Append(' ')
+        } else {
+            $null = $sb.Append($script:dotfilesCRed).Append($script:dotfilesArrow).Append($script:dotfilesCReset).Append(' ')
+        }
+
+        # Directory (truncation_length = 1)
+        if ($isFs) {
+            $p = $loc.ProviderPath.TrimEnd('\', '/')
+            if ($p.Equals($HOME.TrimEnd('\', '/'), [StringComparison]::OrdinalIgnoreCase)) {
+                $dirName = '~'
+            } else {
+                $leaf = [IO.Path]::GetFileName($p)
+                $dirName = if ($leaf) { $leaf } else { "$p\" }
+            }
+        } else {
+            $dirName = $loc.Path
+        }
+        $null = $sb.Append($script:dotfilesCCyan).Append($dirName).Append($script:dotfilesCReset).Append(' ')
+
+        # Git branch + state (pure .NET, zero subprocesses)
+        if ($isFs) {
+            $gitDir = Resolve-DotfilesGitDir $loc.ProviderPath
+            if ($gitDir) {
+                $headFile = [IO.Path]::Combine($gitDir, 'HEAD')
+                if ([IO.File]::Exists($headFile)) {
+                    $head = ([IO.File]::ReadAllText($headFile)).Trim()
+                    $branch = if ($head.StartsWith('ref: refs/heads/')) {
+                        $head.Substring(16)
+                    } elseif ($head.StartsWith('ref: ')) {
+                        $head.Substring(5)
+                    } elseif ($head.Length -ge 7) {
+                        $head.Substring(0, 7)
+                    } else {
+                        $head
+                    }
+                    if ($branch.Length -gt 28) {
+                        $branch = $branch.Substring(0, 27) + $script:dotfilesEllip
+                    }
+                    $null = $sb.Append($script:dotfilesCBlue).Append('git:(').Append($script:dotfilesCRed).Append($branch).Append($script:dotfilesCBlue).Append(')').Append($script:dotfilesCReset).Append(' ')
+                }
+
+                $state = $null
+                $rebaseMerge = [IO.Path]::Combine($gitDir, 'rebase-merge')
+                $rebaseApply = [IO.Path]::Combine($gitDir, 'rebase-apply')
+                if ([IO.Directory]::Exists($rebaseMerge)) {
+                    $cur = [IO.Path]::Combine($rebaseMerge, 'msgnum')
+                    $tot = [IO.Path]::Combine($rebaseMerge, 'end')
+                    $state = if ([IO.File]::Exists($cur) -and [IO.File]::Exists($tot)) {
+                        "REBASING $(([IO.File]::ReadAllText($cur)).Trim())/$(([IO.File]::ReadAllText($tot)).Trim())"
+                    } else { 'REBASING' }
+                } elseif ([IO.Directory]::Exists($rebaseApply)) {
+                    $label = if ([IO.File]::Exists([IO.Path]::Combine($rebaseApply, 'rebasing'))) { 'REBASING' }
+                        elseif ([IO.File]::Exists([IO.Path]::Combine($rebaseApply, 'applying'))) { 'AM' }
+                        else { 'AM/REBASE' }
+                    $cur = [IO.Path]::Combine($rebaseApply, 'next')
+                    $tot = [IO.Path]::Combine($rebaseApply, 'last')
+                    $state = if ([IO.File]::Exists($cur) -and [IO.File]::Exists($tot)) {
+                        "$label $(([IO.File]::ReadAllText($cur)).Trim())/$(([IO.File]::ReadAllText($tot)).Trim())"
+                    } else { $label }
+                } elseif ([IO.File]::Exists([IO.Path]::Combine($gitDir, 'MERGE_HEAD'))) {
+                    $state = 'MERGING'
+                } elseif ([IO.File]::Exists([IO.Path]::Combine($gitDir, 'CHERRY_PICK_HEAD'))) {
+                    $state = 'CHERRY-PICKING'
+                } elseif ([IO.File]::Exists([IO.Path]::Combine($gitDir, 'REVERT_HEAD'))) {
+                    $state = 'REVERTING'
+                } elseif ([IO.File]::Exists([IO.Path]::Combine($gitDir, 'BISECT_LOG'))) {
+                    $state = 'BISECTING'
+                }
+                if ($state) {
+                    $null = $sb.Append($script:dotfilesCMuted).Append($state).Append($script:dotfilesCReset).Append(' ')
+                }
+            }
+        }
+
+        # Command duration (>= 1s)
+        if ($durText) {
+            $null = $sb.Append('took ').Append($script:dotfilesCMuted).Append($durText).Append($script:dotfilesCReset).Append(' ')
+        }
+
+        # Running background jobs
+        $jobCount = @(Get-Job -State Running -ErrorAction SilentlyContinue).Count
+        if ($jobCount -gt 0) {
+            $null = $sb.Append($script:dotfilesCMuted).Append('+').Append($jobCount).Append($script:dotfilesCReset).Append(' ')
+        }
+
+        $global:LASTEXITCODE = $origLastExitCode
+        return $sb.ToString()
     }
-    $cache = Get-DotfilesInitScript 'starship' (Get-DotfilesCommand 'starship') @('init', 'powershell', '--print-full-init')
-    if ($cache) { . $cache }
 }
 
 if ($dotfilesZoxideCommand) {
-    # z/zi still work; --hook none avoids wrapping every prompt in a no-op hook.
-    # Directory scoring was already disabled by the previous empty hook override.
-    $cache = Get-DotfilesInitScript 'zoxide' $dotfilesZoxideCommand @('init', 'powershell', '--hook', 'none')
+    # --hook pwd only spawns zoxide.exe when $PWD actually changes, avoiding
+    # per-Enter process overhead while still learning visited directories.
+    $cache = Get-DotfilesInitScript 'zoxide' $dotfilesZoxideCommand @('init', 'powershell', '--hook', 'pwd')
     if ($cache) { . $cache }
 }
 
-# --- Atuin shell history (parity with core.zsh) ---
-# Keep Ctrl+R interactive search, but do not intercept UpArrow: native
-# PSReadLine history navigation is faster and predictable for normal use.
-if ($dotfilesInteractive -and $dotfilesAtuinCommand) {
-    $cache = Get-DotfilesInitScript 'atuin' $dotfilesAtuinCommand @('init', 'powershell', '--disable-up-arrow')
-    if ($cache) { . $cache }
-}
+# Atuin shell hooks are intentionally omitted on Windows: spawning atuin.exe
+# before and after every command triggers corporate process inspection on every
+# Enter. Ctrl+R uses lazy PSFzf over native PSReadLine history; atuin remains
+# directly on PATH for manual use, and WSL/Linux keeps full Atuin hooks.
