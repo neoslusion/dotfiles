@@ -3,14 +3,13 @@
 # `chezmoi apply` pulls them at most once per refreshPeriod; force with
 # `chezmoi apply --refresh-externals`.
 
+# An archive, not a git-repo: since chezmoi 2.75.1 a git-repo external that holds
+# other externals (the plugins below) fails with "inconsistent state".
 [".oh-my-zsh"]
-    type = "git-repo"
-    url = "https://github.com/ohmyzsh/ohmyzsh.git"
+    type = "archive"
+    url = "https://github.com/ohmyzsh/ohmyzsh/archive/refs/heads/master.tar.gz"
+    stripComponents = 1
     refreshPeriod = "168h"
-    [".oh-my-zsh".clone]
-        args = ["--depth", "1"]
-    [".oh-my-zsh".pull]
-        args = ["--ff-only"]
 
 [".oh-my-zsh/custom/plugins/zsh-autosuggestions"]
     type = "git-repo"
