@@ -85,7 +85,10 @@ Run `pre-commit install` once per clone: it runs gitleaks on every commit.
 `~/.secrets/env.sh` (zsh) or `~\.secrets\env.ps1` (pwsh), and log in with
 `claude` / `codex login`.
 
-## Claude Code status line
+## Claude Code theme and status line
+
+The color theme is `~/.claude/themes/solarized-osaka.json`, with colors taken from
+the Neovim theme's `vivid` style.
 
 New machines run `~/.claude/statusline.py`. `~/.claude/cc-statusline.rs` is a
 faster compiled version for Windows. chezmoi deploys only its source, so build

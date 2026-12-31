@@ -9,7 +9,7 @@
   "modelSettings": { "claude-opus-5-6": { "effortLevel": "medium" } },
   "attribution": false,
   "skipDangerousModePermissionPrompt": true,
-  "theme": "dark",
+  "theme": "custom:solarized-osaka",
   "switchModelsOnFlag": false,
   "permissions": {
     "deny": [
