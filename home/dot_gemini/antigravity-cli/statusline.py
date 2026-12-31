@@ -589,7 +589,7 @@ def main():
     cols = int(j.get("terminal_width") or 120)
     is_wide = cols >= 135
     is_narrow = cols < 100
-    sep = f" {fg(OSAKA_BORDER, '\u2502')} "
+    sep = f" {fg(OSAKA_BORDER, '\u2502')} " if is_narrow else f"  {fg(OSAKA_BORDER, '\u2502')}  "
 
     # 1. Identity & State: Gemini 4-point sparkle (✦) fused with Model + live state/mode badges
     model = j.get("model") or {}
@@ -611,26 +611,29 @@ def main():
 
     id_seg = ""
     if j.get("tool_confirmation_pending"):
-        id_seg += fg_bold(OSAKA_YELLOW, "\u25B2 APPROVE") + " "
+        id_seg += fg_bold(OSAKA_YELLOW, "\u25B2 APPROVE") + "  "
     id_seg += f"{brand_icon} {fg(OSAKA_FG_BRIGHT, model_label)}"
 
+    badges = []
     vim = j.get("vim") or {}
     if isinstance(vim, dict) and vim.get("mode"):
         vm = {"NORMAL": ("N", OSAKA_BLUE), "INSERT": ("I", OSAKA_GREEN), "VISUAL": ("V", OSAKA_MAGENTA), "VISUAL LINE": ("VL", OSAKA_MAGENTA)}.get(vim["mode"])
         if vm:
-            id_seg += " " + fg_bold(vm[1], vm[0])
+            badges.append(fg_bold(vm[1], vm[0]))
 
     cmode = j.get("cycle_mode")
     if cmode == "plan":
-        id_seg += " " + fg_bold(OSAKA_VIOLET, "PLAN")
+        badges.append(fg_bold(OSAKA_VIOLET, "PLAN"))
     elif cmode == "auto":
-        id_seg += " " + fg_bold(OSAKA_YELLOW, "AUTO")
+        badges.append(fg_bold(OSAKA_YELLOW, "AUTO"))
     elif cmode == "accept-edits":
-        id_seg += " " + fg(OSAKA_GREEN, "EDIT")
+        badges.append(fg(OSAKA_GREEN, "EDIT"))
 
     sandbox = j.get("sandbox") or {}
     if isinstance(sandbox, dict) and sandbox.get("enabled") is True:
-        id_seg += " " + fg(OSAKA_GREEN, "SBX")
+        badges.append(fg(OSAKA_GREEN, "SBX"))
+    if badges:
+        id_seg += (" " if is_narrow else "  ") + " ".join(badges)
 
     # 2. Workspace + Git (paired into a single cohesive repo group)
     ws = j.get("workspace") or {}
@@ -646,7 +649,7 @@ def main():
     if git.get("branch"):
         bdisp = f"@{git['branch']}" if git["detached"] else git["branch"]
         bcol = OSAKA_RED if (git["conflicts"] > 0 or git["op"]) else (OSAKA_YELLOW if git["detached"] else OSAKA_GREEN)
-        repo_seg += " " + fg(bcol, f"\uE0A0 {bdisp}")
+        repo_seg += (" " if is_narrow else "  ") + fg(bcol, f"\uE0A0 {bdisp}")
         if git["op"]:
             repo_seg += fg_bold(OSAKA_RED, f" !{git['op']}")
         if git["conflicts"] > 0:
@@ -665,7 +668,7 @@ def main():
             if is_wide and git["stashes"] > 0:
                 repo_seg += fg(OSAKA_CYAN, f" \u2261{git['stashes']}")
     elif isinstance(vcs, dict) and vcs.get("branch"):
-        repo_seg += " " + fg(OSAKA_GREEN, f"\uE0A0 {vcs['branch']}")
+        repo_seg += (" " if is_narrow else "  ") + fg(OSAKA_GREEN, f"\uE0A0 {vcs['branch']}")
         if vcs.get("dirty"):
             repo_seg += fg(OSAKA_YELLOW, "*")
 
@@ -690,14 +693,14 @@ def main():
                         used_tok = int(cur_u.get("input_tokens") or 0) + int(cur_u.get("cache_read_input_tokens") or 0) + int(cur_u.get("cache_creation_input_tokens") or 0)
                     if used_tok <= 0:
                         used_tok = round((used_pct / 100.0) * win_size)
-                    detail += fg(OSAKA_MUTED, f" {_fmt_tokens(used_tok)}/{_fmt_tokens(win_size)}")
+                    detail += fg(OSAKA_MUTED, f"  {_fmt_tokens(used_tok)}/{_fmt_tokens(win_size)}")
                 elif win_size > 0:
                     detail += fg(OSAKA_MUTED, f"/{_fmt_tokens(win_size)}")
                 if is_wide and cur_u:
                     inp = int(cur_u.get("input_tokens") or 0)
                     cr = int(cur_u.get("cache_read_input_tokens") or 0)
                     if cr > 0 and (inp + cr) > 0:
-                        detail += fg(OSAKA_DIM, f" \u21BA{round(cr * 100 / (inp + cr))}%")
+                        detail += fg(OSAKA_DIM, f"  \u21BA {round(cr * 100 / (inp + cr))}%")
                 ctx_seg = f"{bar} {pct_txt}{detail}"
         except Exception:
             pass
@@ -708,7 +711,7 @@ def main():
     if q is not None:
         q_pct, reset_s = q
         q_col = OSAKA_RED if q_pct < 20 else (OSAKA_ORANGE if q_pct < 50 else OSAKA_GREEN)
-        lbl = f"\u23F1 {q_pct}%\u00B7{_fmt_duration(reset_s)}" if (reset_s and not is_narrow) else f"\u23F1 {q_pct}%"
+        lbl = f"\u23F1 {q_pct}% \u00B7 {_fmt_duration(reset_s)}" if (reset_s and not is_narrow) else f"\u23F1 {q_pct}%"
         quota_seg = fg_bold(q_col, lbl) if q_pct < 20 else fg(q_col, lbl)
 
     # 7. Activity
@@ -719,14 +722,14 @@ def main():
     artifact_count = int(j.get("artifact_count") or 0)
     act_parts = []
     if running_subs > 0:
-        act_parts.append(fg(OSAKA_MAGENTA, f"\u2295{running_subs}"))
+        act_parts.append(fg(OSAKA_MAGENTA, f"\u2295 {running_subs}"))
     if task_count > 0:
-        act_parts.append(fg(OSAKA_VIOLET, f"\u27F3{task_count}"))
+        act_parts.append(fg(OSAKA_VIOLET, f"\u27F3 {task_count}"))
     if pending_input > 0:
-        act_parts.append(fg_bold(OSAKA_YELLOW, f"\u00BB{pending_input}"))
+        act_parts.append(fg_bold(OSAKA_YELLOW, f"\u00BB {pending_input}"))
     if is_wide and artifact_count > 0:
-        act_parts.append(fg(OSAKA_BLUE, f"\u25C6{artifact_count}"))
-    act_seg = " ".join(act_parts)
+        act_parts.append(fg(OSAKA_BLUE, f"\u25C6 {artifact_count}"))
+    act_seg = (" " if is_narrow else "  ").join(act_parts)
 
     # 8. Cost
     cost_seg = ""

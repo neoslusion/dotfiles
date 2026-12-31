@@ -28,9 +28,10 @@ foreach ($t in $targets) {
     }
     Remove-Item "$($t.Out).tmp.pdb" -ErrorAction SilentlyContinue
     # Windows cannot overwrite a running program but can rename it, and an open agent runs these
-    # all the time. The renamed copy is deleted here, or by the next build if it is still running.
-    $replaced = "$($t.Out).replaced"
-    Remove-Item -Force $replaced -ErrorAction SilentlyContinue
+    # all the time. Sweep older unlocked copies and use a PID-unique name so a still-locked
+    # previous copy never blocks the rename.
+    Get-ChildItem "$($t.Out).replaced*" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    $replaced = "$($t.Out).replaced.$PID"
     if (Test-Path $t.Out) { Move-Item -Force $t.Out $replaced }
     try { Move-Item -Force $tmp $t.Out }
     catch {

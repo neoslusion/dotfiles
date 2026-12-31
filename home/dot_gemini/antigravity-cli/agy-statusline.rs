@@ -1075,7 +1075,11 @@ fn main() {
     let is_wide = cols >= 135;
     let is_narrow = cols < 100;
 
-    let sep = format!(" {} ", fg(OSAKA_BORDER, "\u{2502}"));
+    let sep = if is_narrow {
+        format!(" {} ", fg(OSAKA_BORDER, "\u{2502}"))
+    } else {
+        format!("  {}  ", fg(OSAKA_BORDER, "\u{2502}"))
+    };
 
     // 1. Identity & State: Gemini 4-point sparkle (✦) fused with Model + live state/mode badges
     let tool_confirm = root
@@ -1125,12 +1129,13 @@ fn main() {
     let mut id_seg = String::new();
     if tool_confirm {
         id_seg.push_str(&fg_bold(OSAKA_YELLOW, "\u{25B2} APPROVE"));
-        id_seg.push(' ');
+        id_seg.push_str("  ");
     }
     id_seg.push_str(&brand_icon);
     id_seg.push(' ');
     id_seg.push_str(&fg(OSAKA_FG_BRIGHT, &model_label));
 
+    let mut badges: Vec<String> = Vec::new();
     if let Some(vmode) = root
         .get("vim")
         .and_then(|v| v.get("mode"))
@@ -1144,8 +1149,7 @@ fn main() {
             _ => ("", OSAKA_MUTED),
         };
         if !tag.is_empty() {
-            id_seg.push(' ');
-            id_seg.push_str(&fg_bold(col, tag));
+            badges.push(fg_bold(col, tag));
         }
     }
 
@@ -1157,8 +1161,7 @@ fn main() {
             _ => None,
         };
         if let Some(b) = badge {
-            id_seg.push(' ');
-            id_seg.push_str(&b);
+            badges.push(b);
         }
     }
 
@@ -1168,8 +1171,11 @@ fn main() {
         .and_then(JsonVal::as_bool)
         == Some(true)
     {
-        id_seg.push(' ');
-        id_seg.push_str(&fg(OSAKA_GREEN, "SBX"));
+        badges.push(fg(OSAKA_GREEN, "SBX"));
+    }
+    if !badges.is_empty() {
+        id_seg.push_str(if is_narrow { " " } else { "  " });
+        id_seg.push_str(&badges.join(" "));
     }
 
     // 2. Workspace + Git (paired into a single cohesive repo group)
@@ -1223,7 +1229,7 @@ fn main() {
         } else {
             OSAKA_GREEN
         };
-        repo_seg.push(' ');
+        repo_seg.push_str(if is_narrow { " " } else { "  " });
         repo_seg.push_str(&fg(branch_col, &format!("\u{E0A0} {}", branch_disp)));
         if !git.op_state.is_empty() {
             repo_seg.push_str(&fg_bold(OSAKA_RED, &format!(" !{}", git.op_state)));
@@ -1262,7 +1268,7 @@ fn main() {
             .and_then(|v| v.get("dirty"))
             .and_then(JsonVal::as_bool)
             .unwrap_or(false);
-        repo_seg.push(' ');
+        repo_seg.push_str(if is_narrow { " " } else { "  " });
         repo_seg.push_str(&fg(OSAKA_GREEN, &format!("\u{E0A0} {}", vbranch)));
         if dirty {
             repo_seg.push_str(&fg(OSAKA_YELLOW, "*"));
@@ -1312,7 +1318,7 @@ fn main() {
                         .unwrap_or_else(|| ((used_pct / 100.0) * (win_size as f64)).round() as u64);
                     detail.push_str(&fg(
                         OSAKA_MUTED,
-                        &format!(" {}/{}", fmt_tokens(used_tok), fmt_tokens(win_size)),
+                        &format!("  {}/{}", fmt_tokens(used_tok), fmt_tokens(win_size)),
                     ));
                 } else if win_size > 0 {
                     detail.push_str(&fg(OSAKA_MUTED, &format!("/{}", fmt_tokens(win_size))));
@@ -1327,7 +1333,7 @@ fn main() {
                         let total_in = inp + cr;
                         if cr > 0 && total_in > 0 {
                             let hit = ((cr as f64 / total_in as f64) * 100.0).round() as u64;
-                            detail.push_str(&fg(OSAKA_DIM, &format!(" \u{21BA}{}%", hit)));
+                            detail.push_str(&fg(OSAKA_DIM, &format!("  \u{21BA} {}%", hit)));
                         }
                     }
                 }
@@ -1347,7 +1353,7 @@ fn main() {
             OSAKA_GREEN
         };
         let label = match (reset_secs, is_narrow) {
-            (Some(s), false) if s > 0 => format!("\u{23F1} {}%\u{00B7}{}", q_pct, fmt_duration_short(s)),
+            (Some(s), false) if s > 0 => format!("\u{23F1} {}% \u{00B7} {}", q_pct, fmt_duration_short(s)),
             _ => format!("\u{23F1} {}%", q_pct),
         };
         quota_seg = if q_pct < 20 {
@@ -1379,18 +1385,18 @@ fn main() {
 
     let mut act_parts: Vec<String> = Vec::new();
     if running_subs > 0 {
-        act_parts.push(fg(OSAKA_MAGENTA, &format!("\u{2295}{}", running_subs)));
+        act_parts.push(fg(OSAKA_MAGENTA, &format!("\u{2295} {}", running_subs)));
     }
     if task_count > 0 {
-        act_parts.push(fg(OSAKA_VIOLET, &format!("\u{27F3}{}", task_count)));
+        act_parts.push(fg(OSAKA_VIOLET, &format!("\u{27F3} {}", task_count)));
     }
     if pending_input > 0 {
-        act_parts.push(fg_bold(OSAKA_YELLOW, &format!("\u{00BB}{}", pending_input)));
+        act_parts.push(fg_bold(OSAKA_YELLOW, &format!("\u{00BB} {}", pending_input)));
     }
     if is_wide && artifact_count > 0 {
-        act_parts.push(fg(OSAKA_BLUE, &format!("\u{25C6}{}", artifact_count)));
+        act_parts.push(fg(OSAKA_BLUE, &format!("\u{25C6} {}", artifact_count)));
     }
-    let act_seg = act_parts.join(" ");
+    let act_seg = act_parts.join(if is_narrow { " " } else { "  " });
 
     // 6. Cost
     let mut cost_seg = String::new();
