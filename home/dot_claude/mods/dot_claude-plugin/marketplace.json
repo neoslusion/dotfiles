@@ -7,10 +7,6 @@
     {
       "name": "pretty-tools",
       "source": "./pretty-tools"
-    },
-    {
-      "name": "cache-timer",
-      "source": "./cache-timer"
     }
   ]
 }

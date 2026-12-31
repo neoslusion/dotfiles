@@ -41,5 +41,5 @@
       "PowerShell(Remove-Item -Recurse*)"
     ]
   }{{ if not (includeTemplate "own-statusline" .) }},
-  "statusLine": { "type": "command", "command": "\"{{ includeTemplate "python-path" . }}\" \"{{ .chezmoi.homeDir }}/.claude/statusline.py\"" }{{ end }}
+  "statusLine": { "type": "command", "command": "\"{{ includeTemplate "python-path" . }}\" \"{{ .chezmoi.homeDir }}/.claude/statusline.py\"", "refreshInterval": 30 }{{ end }}
 }

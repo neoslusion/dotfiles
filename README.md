@@ -88,9 +88,8 @@ Run `pre-commit install` once per clone: it runs gitleaks on every commit.
 ## Claude Code mods
 
 `home/dot_claude/mods/` deploys to `~/.claude/mods/`: `pretty-tools` (tool calls
-drawn as blocks with their diff or output) and `cache-timer` (minutes left on
-the prompt cache). When deleting a mod, add its folder to `home/.chezmoiremove`,
-or the deployed copy stays behind.
+drawn as blocks with their diff or output). When deleting a mod, add its folder
+to `home/.chezmoiremove`, or the deployed copy stays behind.
 
 ## Neovim
 

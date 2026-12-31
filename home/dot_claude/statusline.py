@@ -299,6 +299,18 @@ def _format_workspace(cwd, base_dir):
     return leaf
 
 
+def _cache_left(j, now):
+    """(color, text) until the prompt cache expires, or None when unknown."""
+    cache = j.get("prompt_cache")
+    expires_at = cache.get("expires_at") if isinstance(cache, dict) else None
+    if not isinstance(expires_at, (int, float)):
+        return None
+    if expires_at <= now:
+        return 245, "cold"
+    mins = -(-int(expires_at - now) // 60)
+    return (214 if mins <= 10 else 114), f"{mins}m"
+
+
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -388,11 +400,16 @@ def main():
                     detail += fg(245, f" {_fmt_tokens(used_tok)}/{_fmt_tokens(win_size)}")
                 elif win_size > 0:
                     detail += fg(245, f"/{_fmt_tokens(win_size)}")
+                hit_shown = False
                 if is_wide and cur_u:
                     inp = int(cur_u.get("input_tokens") or 0)
                     cr = int(cur_u.get("cache_read_input_tokens") or 0)
                     if cr > 0 and (inp + cr) > 0:
                         detail += fg(244, f" \u21BA{round(cr * 100 / (inp + cr))}%")
+                        hit_shown = True
+                left = _cache_left(j, int(time.time()))
+                if left:
+                    detail += fg(244, "\u00B7" if hit_shown else " \u21BA") + fg(*left)
                 ctx_seg = f"{bar} {pct_txt}{detail}"
         except Exception:
             pass
