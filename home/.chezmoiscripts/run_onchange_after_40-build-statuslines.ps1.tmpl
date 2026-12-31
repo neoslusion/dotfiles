@@ -26,7 +26,18 @@ foreach ($t in $targets) {
         Write-Warning "statusline build failed for $($t.Src)"
         continue
     }
-    Move-Item -Force $tmp $t.Out
+    Remove-Item "$($t.Out).tmp.pdb" -ErrorAction SilentlyContinue
+    # Windows cannot overwrite a running program but can rename it, and an open agent runs these
+    # all the time. The renamed copy is deleted here, or by the next build if it is still running.
+    $replaced = "$($t.Out).replaced"
+    Remove-Item -Force $replaced -ErrorAction SilentlyContinue
+    if (Test-Path $t.Out) { Move-Item -Force $t.Out $replaced }
+    try { Move-Item -Force $tmp $t.Out }
+    catch {
+        if (Test-Path $replaced) { Move-Item -Force $replaced $t.Out }
+        throw
+    }
+    Remove-Item -Force $replaced -ErrorAction SilentlyContinue
     Write-Host "Built $($t.Out)"
 }
 {{ end -}}
