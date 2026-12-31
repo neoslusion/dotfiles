@@ -611,7 +611,7 @@ def main():
 
     id_seg = ""
     if j.get("tool_confirmation_pending"):
-        id_seg += fg_bold(OSAKA_YELLOW, "\u25B2 APPROVE") + "  "
+        id_seg += fg_bold(OSAKA_YELLOW, "\u25B2 APPROVE") + " "
     id_seg += f"{brand_icon} {fg(OSAKA_FG_BRIGHT, model_label)}"
 
     badges = []
@@ -633,7 +633,7 @@ def main():
     if isinstance(sandbox, dict) and sandbox.get("enabled") is True:
         badges.append(fg(OSAKA_GREEN, "SBX"))
     if badges:
-        id_seg += (" " if is_narrow else "  ") + " ".join(badges)
+        id_seg += " " + " ".join(badges)
 
     # 2. Workspace + Git (paired into a single cohesive repo group)
     ws = j.get("workspace") or {}
@@ -649,7 +649,7 @@ def main():
     if git.get("branch"):
         bdisp = f"@{git['branch']}" if git["detached"] else git["branch"]
         bcol = OSAKA_RED if (git["conflicts"] > 0 or git["op"]) else (OSAKA_YELLOW if git["detached"] else OSAKA_GREEN)
-        repo_seg += (" " if is_narrow else "  ") + fg(bcol, f"\uE0A0 {bdisp}")
+        repo_seg += " " + fg(bcol, f"\uE0A0 {bdisp}")
         if git["op"]:
             repo_seg += fg_bold(OSAKA_RED, f" !{git['op']}")
         if git["conflicts"] > 0:
@@ -668,7 +668,7 @@ def main():
             if is_wide and git["stashes"] > 0:
                 repo_seg += fg(OSAKA_CYAN, f" \u2261{git['stashes']}")
     elif isinstance(vcs, dict) and vcs.get("branch"):
-        repo_seg += (" " if is_narrow else "  ") + fg(OSAKA_GREEN, f"\uE0A0 {vcs['branch']}")
+        repo_seg += " " + fg(OSAKA_GREEN, f"\uE0A0 {vcs['branch']}")
         if vcs.get("dirty"):
             repo_seg += fg(OSAKA_YELLOW, "*")
 
@@ -693,14 +693,14 @@ def main():
                         used_tok = int(cur_u.get("input_tokens") or 0) + int(cur_u.get("cache_read_input_tokens") or 0) + int(cur_u.get("cache_creation_input_tokens") or 0)
                     if used_tok <= 0:
                         used_tok = round((used_pct / 100.0) * win_size)
-                    detail += fg(OSAKA_MUTED, f"  {_fmt_tokens(used_tok)}/{_fmt_tokens(win_size)}")
+                    detail += fg(OSAKA_MUTED, f" {_fmt_tokens(used_tok)}/{_fmt_tokens(win_size)}")
                 elif win_size > 0:
                     detail += fg(OSAKA_MUTED, f"/{_fmt_tokens(win_size)}")
                 if is_wide and cur_u:
                     inp = int(cur_u.get("input_tokens") or 0)
                     cr = int(cur_u.get("cache_read_input_tokens") or 0)
                     if cr > 0 and (inp + cr) > 0:
-                        detail += fg(OSAKA_DIM, f"  \u21A9 {round(cr * 100 / (inp + cr))}%")
+                        detail += fg(OSAKA_DIM, f" \u21A9 {round(cr * 100 / (inp + cr))}%")
                 ctx_seg = f"{bar} {pct_txt}{detail}"
         except Exception:
             pass
@@ -729,7 +729,7 @@ def main():
         act_parts.append(fg_bold(OSAKA_YELLOW, f"\u00BB {pending_input}"))
     if is_wide and artifact_count > 0:
         act_parts.append(fg(OSAKA_BLUE, f"\u25C6 {artifact_count}"))
-    act_seg = (" " if is_narrow else "  ").join(act_parts)
+    act_seg = " ".join(act_parts)
 
     # 8. Cost
     cost_seg = ""

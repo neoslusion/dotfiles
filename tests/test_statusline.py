@@ -114,6 +114,10 @@ def check(cmd):
         both = {"five_hour": limit(20, 4 * HOUR), "seven_day": limit(12, 6 * 24 * HOUR)}
         txt = render(rate_limits=both)[1]
         want("limits show their reset", "5h 20% \u25d4 4h  \u2502  7d 12% \u25d4 6d" in txt, txt)
+        window = {"context_window_size": 1_000_000, "used_percentage": 30, "total_input_tokens": 60_000,
+                  "current_usage": {"input_tokens": 6_000, "cache_read_input_tokens": 54_000}}
+        txt = render(context_window=window, cost={"total_cost_usd": 1.5, "total_lines_added": 3, "total_lines_removed": 1})[1]
+        want("one space between items, two around a divider", not re.search(r"(?<!\u2502)  (?!\u2502)", txt.strip()), txt)
         txt = render(width=90, rate_limits=both)[1]
         want("narrow shows only the share used", "5h 20% 7d 12%" in txt, txt)
 

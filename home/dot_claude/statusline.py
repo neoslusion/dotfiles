@@ -428,7 +428,7 @@ def main():
         bcol = OSAKA_RED if (git["conflicts"] > 0 or git["op"]) else (OSAKA_YELLOW if git["detached"] else OSAKA_GREEN)
         # Uncommitted changes on the main branch: easy to commit there by mistake.
         on_main = git["branch"] in ("main", "master") and git["staged"] + git["unstaged"] + git["conflicts"] > 0
-        repo_seg += (" " if is_narrow else "  ") + (fg_bold(OSAKA_RED, f"\uE0A0 {bdisp}") if on_main else fg(bcol, f"\uE0A0 {bdisp}"))
+        repo_seg += " " + (fg_bold(OSAKA_RED, f"\uE0A0 {bdisp}") if on_main else fg(bcol, f"\uE0A0 {bdisp}"))
         if git["op"]:
             repo_seg += fg_bold(OSAKA_RED, f" !{git['op']}")
         if git["conflicts"] > 0:
@@ -471,7 +471,7 @@ def main():
                         used_tok = int(cur_u.get("input_tokens") or 0) + int(cur_u.get("cache_read_input_tokens") or 0) + int(cur_u.get("cache_creation_input_tokens") or 0)
                     if used_tok <= 0:
                         used_tok = round((used_pct / 100.0) * win_size)
-                    detail += fg(OSAKA_MUTED, f"  {_fmt_tokens(used_tok)}/{_fmt_tokens(win_size)}")
+                    detail += fg(OSAKA_MUTED, f" {_fmt_tokens(used_tok)}/{_fmt_tokens(win_size)}")
                 elif win_size > 0:
                     detail += fg(OSAKA_MUTED, f"/{_fmt_tokens(win_size)}")
                 hit_shown = False
@@ -479,11 +479,11 @@ def main():
                     inp = int(cur_u.get("input_tokens") or 0)
                     cr = int(cur_u.get("cache_read_input_tokens") or 0)
                     if cr > 0 and (inp + cr) > 0:
-                        detail += fg(OSAKA_DIM, f"  \u21A9 {round(cr * 100 / (inp + cr))}%")
+                        detail += fg(OSAKA_DIM, f" \u21A9 {round(cr * 100 / (inp + cr))}%")
                         hit_shown = True
                 left = _cache_left(j, int(time.time()))
                 if left:
-                    detail += fg(OSAKA_DIM, "\u00B7" if hit_shown else "  \u21A9 ") + fg(*left)
+                    detail += fg(OSAKA_DIM, "\u00B7" if hit_shown else " \u21A9 ") + fg(*left)
                 ctx_seg = f"{bar} {pct_txt}{detail}"
         except Exception:
             pass

@@ -1129,7 +1129,7 @@ fn main() {
     let mut id_seg = String::new();
     if tool_confirm {
         id_seg.push_str(&fg_bold(OSAKA_YELLOW, "\u{25B2} APPROVE"));
-        id_seg.push_str("  ");
+        id_seg.push(' ');
     }
     id_seg.push_str(&brand_icon);
     id_seg.push(' ');
@@ -1174,7 +1174,7 @@ fn main() {
         badges.push(fg(OSAKA_GREEN, "SBX"));
     }
     if !badges.is_empty() {
-        id_seg.push_str(if is_narrow { " " } else { "  " });
+        id_seg.push(' ');
         id_seg.push_str(&badges.join(" "));
     }
 
@@ -1229,7 +1229,7 @@ fn main() {
         } else {
             OSAKA_GREEN
         };
-        repo_seg.push_str(if is_narrow { " " } else { "  " });
+        repo_seg.push(' ');
         repo_seg.push_str(&fg(branch_col, &format!("\u{E0A0} {}", branch_disp)));
         if !git.op_state.is_empty() {
             repo_seg.push_str(&fg_bold(OSAKA_RED, &format!(" !{}", git.op_state)));
@@ -1268,7 +1268,7 @@ fn main() {
             .and_then(|v| v.get("dirty"))
             .and_then(JsonVal::as_bool)
             .unwrap_or(false);
-        repo_seg.push_str(if is_narrow { " " } else { "  " });
+        repo_seg.push(' ');
         repo_seg.push_str(&fg(OSAKA_GREEN, &format!("\u{E0A0} {}", vbranch)));
         if dirty {
             repo_seg.push_str(&fg(OSAKA_YELLOW, "*"));
@@ -1318,7 +1318,7 @@ fn main() {
                         .unwrap_or_else(|| ((used_pct / 100.0) * (win_size as f64)).round() as u64);
                     detail.push_str(&fg(
                         OSAKA_MUTED,
-                        &format!("  {}/{}", fmt_tokens(used_tok), fmt_tokens(win_size)),
+                        &format!(" {}/{}", fmt_tokens(used_tok), fmt_tokens(win_size)),
                     ));
                 } else if win_size > 0 {
                     detail.push_str(&fg(OSAKA_MUTED, &format!("/{}", fmt_tokens(win_size))));
@@ -1333,7 +1333,7 @@ fn main() {
                         let total_in = inp + cr;
                         if cr > 0 && total_in > 0 {
                             let hit = ((cr as f64 / total_in as f64) * 100.0).round() as u64;
-                            detail.push_str(&fg(OSAKA_DIM, &format!("  \u{21A9} {}%", hit)));
+                            detail.push_str(&fg(OSAKA_DIM, &format!(" \u{21A9} {}%", hit)));
                         }
                     }
                 }
@@ -1396,7 +1396,7 @@ fn main() {
     if is_wide && artifact_count > 0 {
         act_parts.push(fg(OSAKA_BLUE, &format!("\u{25C6} {}", artifact_count)));
     }
-    let act_seg = act_parts.join(if is_narrow { " " } else { "  " });
+    let act_seg = act_parts.join(" ");
 
     // 6. Cost
     let mut cost_seg = String::new();

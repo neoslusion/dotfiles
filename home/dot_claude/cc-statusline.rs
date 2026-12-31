@@ -937,7 +937,7 @@ fn main() {
         } else {
             OSAKA_GREEN
         };
-        repo_seg.push_str(if is_narrow { " " } else { "  " });
+        repo_seg.push(' ');
         let branch_text = format!("\u{E0A0} {}", branch_disp);
         // Uncommitted changes on the main branch: easy to commit there by mistake.
         let on_main = matches!(git.branch.as_str(), "main" | "master") && git.staged + git.unstaged + git.conflicts > 0;
@@ -1028,16 +1028,16 @@ fn main() {
                 let bar = fg(cc, &context_bar(fill_pct, if is_wide { 8 } else { 6 }));
                 let mut detail = String::new();
                 if used_tok > 0 && win_size > 0 {
-                    detail.push_str(&fg(OSAKA_FG, &format!("  {}", fmt_tokens(used_tok))));
+                    detail.push_str(&fg(OSAKA_FG, &format!(" {}", fmt_tokens(used_tok))));
                     detail.push_str(&fg(OSAKA_DIM, &format!("/{}", fmt_tokens(win_size))));
                 } else if win_size > 0 {
-                    detail.push_str(&fg(OSAKA_DIM, &format!("  /{}", fmt_tokens(win_size))));
+                    detail.push_str(&fg(OSAKA_DIM, &format!(" /{}", fmt_tokens(win_size))));
                 }
                 // Tokens left before auto-compact: the compact window is used_tok / (used_pct / 100).
                 if is_wide && compact_pct.is_some() && used_tok > 0 && used_pct >= 1.0 {
                     let compact_at = (used_tok as f64 * 100.0 / used_pct).round() as u64;
                     let left = compact_at.saturating_sub(used_tok);
-                    detail.push_str(&fg(cc, &format!("  \u{21E5} {}", fmt_tokens(left))));
+                    detail.push_str(&fg(cc, &format!(" \u{21E5} {}", fmt_tokens(left))));
                 }
                 let mut hit_shown = false;
                 if is_wide {
@@ -1049,12 +1049,12 @@ fn main() {
                         .map(|r| if r <= 1.0 { r * 100.0 } else { r })
                         .or_else(|| usage_sum.filter(|(s, _)| *s > 0).map(|(s, cr)| cr as f64 * 100.0 / s as f64));
                     if let Some(h) = hit.filter(|h| *h > 0.0) {
-                        detail.push_str(&fg(OSAKA_DIM, &format!("  \u{21A9} {}%", h.round() as u64)));
+                        detail.push_str(&fg(OSAKA_DIM, &format!(" \u{21A9} {}%", h.round() as u64)));
                         hit_shown = true;
                     }
                 }
                 if let Some((col, left)) = cache_left(&root, now_secs()) {
-                    detail.push_str(&fg(OSAKA_DIM, if hit_shown { "\u{00B7}" } else { "  \u{21A9} " }));
+                    detail.push_str(&fg(OSAKA_DIM, if hit_shown { "\u{00B7}" } else { " \u{21A9} " }));
                     detail.push_str(&fg(col, &left));
                 }
                 ctx_seg = format!("{} {}{}", bar, pct_text, detail);
@@ -1107,7 +1107,7 @@ fn main() {
                 parts.push(format!("{} {}", fg(OSAKA_GREEN, &format!("+{}", add)), fg(OSAKA_RED, &format!("-{}", del))));
             }
         }
-        cost_seg = parts.join("  ");
+        cost_seg = parts.join(" ");
     }
 
     let mut segs = vec![id_seg, repo_seg];
