@@ -111,8 +111,10 @@ python3 tests/test_agy_guard.py ~/.local/bin/agy-statusline
 ## Claude Code mods
 
 `home/dot_claude/mods/` deploys to `~/.claude/mods/`: `pretty-tools` (tool calls
-drawn as blocks with their diff or output). When deleting a mod, add its folder
-to `home/.chezmoiremove`, or the deployed copy stays behind.
+drawn as blocks with their diff or output) and `code-pet` (a pet above the
+prompt, fed by commits and passing tests, with a test light; `/pet` hides it).
+When deleting a mod, add its folder to `home/.chezmoiremove`, or the deployed
+copy stays behind.
 
 ## Neovim
 

@@ -7,6 +7,10 @@
     {
       "name": "pretty-tools",
       "source": "./pretty-tools"
+    },
+    {
+      "name": "code-pet",
+      "source": "./code-pet"
     }
   ]
 }
