@@ -111,8 +111,11 @@ python3 tests/test_agy_guard.py ~/.local/bin/agy-statusline
 ## Claude Code mods
 
 `home/dot_claude/mods/` deploys to `~/.claude/mods/`: `pretty-tools` (tool calls
-drawn as blocks with their diff or output) and `code-pet` (a pet above the
-prompt, fed by commits and passing tests, with a test light; `/pet` hides it).
+drawn as blocks with their diff or output) and `code-pet` (a pixel-art dragon
+above the prompt that grows with commits and passing tests, reacts to what Claude
+does and shows a test light; `/pet` hides it, `/pet feed`, `pat`, `color`,
+`name <text>` and `stats` do the rest). It needs about 64 columns for the full
+scene and draws a small text pet below that.
 When deleting a mod, add its folder to `home/.chezmoiremove`, or the deployed
 copy stays behind.
 

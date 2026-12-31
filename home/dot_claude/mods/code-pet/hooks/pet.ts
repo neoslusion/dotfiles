@@ -1,4 +1,6 @@
 import type { Pet, PetMood, PetStage, TestLight } from '../types'
+import { noise } from './scene'
+import type { Prop, Reaction } from './scene'
 
 export const PET_KEY = 'pet'
 export const HIDDEN_KEY = 'pet-hidden'
@@ -59,6 +61,7 @@ export function isPet(v: unknown): v is Pet {
     && isNum(r.food) && r.food >= 0 && r.food <= 100
     && isNum(r.joy) && r.joy >= 0 && r.joy <= 100
     && isNum(r.xp) && r.xp >= 0
+    && [r.streak, r.streakDay, r.hue, r.snackAt, r.patAt].every(n => n === undefined || (isNum(n) && n >= 0))
 }
 
 // Decay from elapsed wall time, keeping fractions so small steps add up.
@@ -75,6 +78,69 @@ export function decay(pet: Pet, now: number): Pet {
 
 export function readPet(raw: unknown, now: number): Pet {
   return isPet(raw) ? decay(raw, now) : newPet(now)
+}
+
+const STAGE_XP: Record<PetStage, readonly [number, number]> = {
+  egg: [0, 10], baby: [10, 60], kid: [60, 200], adult: [200, 600], legend: [600, 600],
+}
+
+// 0 to 1 through the current stage; a legend has nothing left to grow into.
+export function growthOf(xp: number): number {
+  const [from, to] = STAGE_XP[stageOf(xp)]
+  return to > from ? clamp((xp - from) / (to - from), 0, 1) : 1
+}
+
+// Counts calendar days on the person's own clock, not UTC.
+export function dayOf(now: number): number {
+  return Math.floor((now - new Date(now).getTimezoneOffset() * 60_000) / DAY_MS)
+}
+
+export function commitStreak(pet: Pet, now: number): Pet {
+  const today = dayOf(now)
+  if (pet.streakDay === today) return pet
+  return { ...pet, streak: pet.streakDay === today - 1 ? (pet.streak ?? 0) + 1 : 1, streakDay: today }
+}
+
+// A streak stays alive until a whole day passes without a commit.
+export function streakOf(pet: Pet, now: number): number {
+  return pet.streakDay !== undefined && dayOf(now) - pet.streakDay <= 1 ? pet.streak ?? 0 : 0
+}
+
+export const SNACK_MS = 30 * 60_000
+export const PAT_MS = 10 * 60_000
+const isDue = (at: number | undefined, now: number, wait: number) => at === undefined || now < at || now - at >= wait
+
+// Care only counts once in a while, so clicking cannot replace commits. It never gives xp.
+export const snack = (pet: Pet, now: number): Pet => isDue(pet.snackAt, now, SNACK_MS)
+  ? { ...pet, food: clamp(pet.food + 15, 0, 100), snackAt: now } : pet
+export const pat = (pet: Pet, now: number): Pet => isDue(pet.patAt, now, PAT_MS)
+  ? { ...pet, joy: clamp(pet.joy + 5, 0, 100), patAt: now } : pet
+
+export const hueOf = (pet: Pet) => pet.hue ?? Math.floor(pet.bornAt / 1000) % 6
+
+const LINES: Record<Reaction['kind'] | Prop | PetMood | 'egg', readonly string[]> = {
+  eat: ['nom nom nom', 'crunchy!', 'more please'],
+  cheer: ['green! all green!', 'we did it!', 'tests love you'],
+  fail: ['uh oh, red...', 'we can fix it', 'deep breath'],
+  love: ['hehe, that tickles', 'purrrr', 'you are the best'],
+  evolve: ['whoa... I grew!', 'look at me now!'],
+  read: ['reading along', 'ooh, plot twist', 'who wrote this?'],
+  edit: ['scribble scribble', 'nice refactor', 'careful with that line'],
+  run: ['beep boop', 'come on, exit 0', 'watching the output'],
+  web: ['down the rabbit hole', 'searching...', 'so many tabs'],
+  think: ['hmm...', 'let me think', 'big brain time'],
+  sleep: ['zzz...', 'five more minutes'],
+  worried: ['the tests are red', 'shall we fix them?', 'rain, rain, go away'],
+  hungry: ['my tummy rumbles', 'a commit would be tasty', 'snack?'],
+  work: ['on it!', 'busy busy'],
+  happy: ['what a nice day', 'ready when you are', 'I like it here'],
+  calm: ['...', 'what next?', 'pat me?'],
+  egg: ['*wiggle*', '*tap tap*', '...?'],
+}
+
+export function lineFor(key: keyof typeof LINES, seed: number): string {
+  const lines = LINES[key]
+  return lines[Math.floor(noise(seed) * lines.length)] ?? ''
 }
 
 export function stageOf(xp: number): PetStage {

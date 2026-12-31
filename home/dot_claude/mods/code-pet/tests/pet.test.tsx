@@ -3,9 +3,12 @@ import type { Engine } from 'claude-code/testing'
 import type { On, ToolCallResult } from 'claude-code'
 import type { Pet, PetMood, PetStage } from '../types'
 import {
-  ANIMATE_MS, HOUR_MS, LIGHT_LABEL, PET_KEY, STAGE_NAME, art, classify,
-  decay, moodOf, newPet,
+  ANIMATE_MS, DAY_MS, HOUR_MS, LIGHT_LABEL, PAT_MS, PET_KEY, SNACK_MS, STAGE_NAME, art, classify,
+  commitStreak, decay, isPet, moodOf, newPet, streakOf,
 } from '../hooks/pet'
+import { SCENE_ROWS, cellsOf, paint, startActor, step, widthOf } from '../hooks/scene'
+import type { Reaction, World } from '../hooks/scene'
+import { SPRITES } from '../hooks/sprites'
 
 const NOW = 1_700_000_000_000
 const STAGES: readonly PetStage[] = ['egg', 'baby', 'kid', 'adult', 'legend']
@@ -52,11 +55,11 @@ const ask = ($: Engine, args: string) => $.command.run({
 })
 const stats = async ($: Engine) => {
   const line = (await ask($, 'stats')).text ?? ''
-  const m = /^(\S+) \| (\w+) \| age (\d+)d \| xp (\d+) \| food (\d+) \| joy (\d+)$/.exec(line)
+  const m = /^(\S+) \| (\w+) \| age (\d+)d \| xp (\d+) \| food (\d+) \| joy (\d+) \| streak (\d+)d$/.exec(line)
   if (!m) throw new Error(`bad stats: ${line}`)
   return {
     name: m[1], stage: m[2], age: Number(m[3]), xp: Number(m[4]),
-    food: Number(m[5]), joy: Number(m[6]), line,
+    food: Number(m[5]), joy: Number(m[6]), streak: Number(m[7]), line,
   }
 }
 
@@ -67,9 +70,10 @@ const ABOVE = {
     hasSurvey: false,
     isCollapsed: false,
     isWorking: false,
-    maxRows: 10,
-    bodyColumns: 80,
-    scroll: { offset: 0, bodyRows: 10 },
+    maxRows: 20,
+    // Too narrow for the scene, so this draws the plain layout. WIDE draws the scene.
+    bodyColumns: 60,
+    scroll: { offset: 0, bodyRows: 20 },
     view: {},
   },
 } as const
@@ -178,13 +182,13 @@ test('a clock that moved backwards changes nothing', async ($, on) => {
 test('a malformed stored record becomes a new pet', async ($, on) => {
   setup(on, { [PET_KEY]: { name: '', food: 'lots', joy: 500, xp: -1 } })
   await start($)
-  expect((await stats($)).line).toBe('Pixel | Egg | age 0d | xp 0 | food 70 | joy 70')
+  expect((await stats($)).line).toBe('Pixel | Egg | age 0d | xp 0 | food 70 | joy 70 | streak 0d')
 })
 
 test('commit feeding, stage toast, and turn end reward', async ($, on) => {
   const { calls } = setup(on)
   await start($)
-  expect((await stats($)).line).toBe('Pixel | Egg | age 0d | xp 0 | food 70 | joy 70')
+  expect((await stats($)).line).toBe('Pixel | Egg | age 0d | xp 0 | food 70 | joy 70 | streak 0d')
 
   await run($, 'rtk git -C repo commit -m "ship"')
   expect(await stats($)).toMatchObject({ food: 100, xp: 10, stage: 'Baby' })
@@ -267,7 +271,7 @@ test('subagent turns are ignored', async ($, on) => {
   await $.turn.complete({
     answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', agentId: 'a1', reason: 'answer',
   })
-  expect((await stats($)).line).toBe('Pixel | Egg | age 0d | xp 0 | food 70 | joy 70')
+  expect((await stats($)).line).toBe('Pixel | Egg | age 0d | xp 0 | food 70 | joy 70 | streak 0d')
   const ui = await mountAbove($)
   const before = (await textsOf(ui))[1]
   await clock.advance(ANIMATE_MS * 3)
@@ -426,4 +430,185 @@ test('mood priority follows the documented order', () => {
   expect(moodOf(base, { light: 'pass', isWorking: true, isSleeping: false })).toBe('work')
   expect(moodOf(base, { light: 'pass', isWorking: false, isSleeping: false })).toBe('happy')
   expect(moodOf({ ...base, joy: 20 }, { light: 'pass', isWorking: false, isSleeping: false })).toBe('calm')
+})
+
+// --- the scene ---
+
+const WIDE = { bodyColumns: 100 }
+const WORLD: World = {
+  columns: 44, stage: 'kid', mood: 'calm', light: 'pass', hue: 0, hatch: 0, flowers: 0,
+  hour: 12, prop: null, reaction: null, now: NOW,
+}
+
+// Records each repaint; `deny` makes the terminal refuse them.
+function recordBlits(on: On) {
+  const seen = { cells: [] as string[], deny: undefined as string | undefined }
+  on('ui.blit', (_, e) => {
+    if ('cells' in e) seen.cells.push(e.cells)
+    return { value: seen.deny === undefined ? {} : { deny: seen.deny } }
+  })
+  return seen
+}
+
+test('sprites are rectangles of known pixels and fit the scene', () => {
+  for (const stage of STAGES) {
+    const { rows, step: feet } = SPRITES[stage]
+    expect(new Set([...rows, ...feet].map(r => r.length)).size, stage).toBe(1)
+    expect(rows.length).toBeLessThan(SCENE_ROWS * 2)
+    for (const row of [...rows, ...feet]) expect(row).toMatch(/^[.obldyhgGsc]+$/)
+  }
+})
+
+test('every stage, mood, light and reaction paints a full grid of valid colors', () => {
+  const kinds: (Reaction['kind'] | null)[] = [null, 'eat', 'cheer', 'fail', 'love', 'evolve']
+  for (const stage of STAGES) {
+    for (const mood of MOODS) {
+      for (const kind of kinds) {
+        for (const columns of [30, 60]) {
+          for (const hour of [3, 12]) {
+            const world: World = {
+              ...WORLD, columns, stage, mood, hour, light: kind === 'fail' ? 'fail' : 'stale', flowers: 40,
+              prop: mood === 'work' ? 'run' : null, reaction: kind && { kind, at: NOW - 1000 },
+            }
+            const px = paint(world, startActor(columns, stage))
+            expect(px).toHaveLength(columns * SCENE_ROWS * 2)
+            expect(px.every(c => Number.isInteger(c) && c >= -1 && c <= 0xffffff)).toBe(true)
+            expect(cellsOf(px, columns)).toHaveLength(columns * SCENE_ROWS * 16)
+          }
+        }
+      }
+    }
+  }
+})
+
+test('the pet walks, stays inside the scene, and keeps still when asleep or an egg', () => {
+  for (const stage of ['baby', 'kid', 'adult', 'legend'] as const) {
+    let actor = startActor(WORLD.columns, stage)
+    const seen = new Set<number>()
+    for (let i = 0; i < 1000; i++) {
+      const next = step(actor, { ...WORLD, stage, now: NOW + i * 120 })
+      expect(Math.abs(next.x - actor.x)).toBeLessThanOrEqual(1)
+      expect(next.x >= 0 && next.x + widthOf(stage) <= WORLD.columns).toBe(true)
+      actor = next
+      seen.add(Math.round(next.x))
+    }
+    expect(seen.size).toBeGreaterThan(5)
+  }
+  const still = startActor(44, 'kid')
+  expect(step(still, { ...WORLD, mood: 'sleep' }).x).toBe(still.x)
+  expect(step(startActor(44, 'egg'), { ...WORLD, stage: 'egg' }).isWalking).toBe(false)
+})
+
+test('a wide terminal draws the scene; narrow, short and other surfaces draw the plain pet', async ($, on) => {
+  setup(on)
+  recordBlits(on)
+  await start($)
+  const wide = await mountAbove($, 'terminal', WIDE)
+  expect(await wide.findAll({ type: 'Raster' })).toHaveLength(1)
+  await wide.unmount()
+  for (const [surface, props] of [
+    ['terminal', { bodyColumns: 60 }], ['terminal', { ...WIDE, maxRows: 8 }],
+    ['desktop', WIDE], ['vscode', WIDE], ['mobile', WIDE],
+  ] as const) {
+    const ui = await mountAbove($, surface, props)
+    expect((await textsOf(ui)).join('\n')).toContain('Pixel Egg happy')
+    await ui.unmount()
+  }
+  const survey = await mountAbove($, 'terminal', { ...WIDE, hasSurvey: true })
+  expect(await textsOf(survey)).toEqual([])
+  await survey.unmount()
+})
+
+test('the scene repaints itself, slows down asleep, and stops when it is gone', async ($, on) => {
+  const { clock } = setup(on, { [PET_KEY]: { ...newPet(NOW), xp: 60 } })
+  const blits = recordBlits(on)
+  await start($)
+  const ui = await mountAbove($, 'terminal', WIDE)
+  await clock.advance(5000)
+  expect(blits.cells.length).toBeGreaterThan(30)
+  expect(new Set(blits.cells).size).toBeGreaterThan(5)
+
+  await clock.advance(600_000)
+  blits.cells.length = 0
+  await clock.advance(14_000)
+  expect(blits.cells.length).toBeGreaterThan(5)
+  expect(blits.cells.length).toBeLessThan(15)
+
+  await ask($, '')
+  await clock.advance(5000)
+  blits.cells.length = 0
+  await clock.advance(30_000)
+  expect(blits.cells).toEqual([])
+  await ui.unmount()
+})
+
+test('a few refused repaints are retried; a lasting refusal ends the animation', async ($, on) => {
+  const { clock } = setup(on, { [PET_KEY]: { ...newPet(NOW), xp: 60 } })
+  const blits = recordBlits(on)
+  await start($)
+  const ui = await mountAbove($, 'terminal', WIDE)
+  blits.deny = 'not mounted'
+  await clock.advance(1000)
+  blits.deny = undefined
+  blits.cells.length = 0
+  await clock.advance(3000)
+  expect(blits.cells.length).toBeGreaterThan(10)
+  blits.deny = 'not mounted'
+  await clock.advance(10_000)
+  blits.cells.length = 0
+  await clock.advance(30_000)
+  expect(blits.cells).toEqual([])
+  await ui.unmount()
+})
+
+test('the buttons feed and pat, but only count once in a while and give no xp', async ($, on) => {
+  const { clock } = setup(on)
+  recordBlits(on)
+  await start($)
+  const ui = await mountAbove($, 'terminal', WIDE)
+  await ui.press({ key: 'feed' })
+  await ui.press({ key: 'pat' })
+  expect(await stats($)).toMatchObject({ food: 85, joy: 75, xp: 0 })
+  await ui.press({ key: 'feed' })
+  await ui.press({ key: 'pat' })
+  expect(await stats($)).toMatchObject({ food: 85, joy: 75, xp: 0 })
+  await ui.unmount()
+  await clock.advance(Math.max(SNACK_MS, PAT_MS))
+  expect((await ask($, 'feed')).text).toMatch(/\+15/)
+  expect((await ask($, 'pat')).text).toMatch(/\+5/)
+  expect((await ask($, 'feed')).text).toMatch(/Still full/)
+})
+
+test('a commit streak counts days in a row and ends after a missed day', () => {
+  let pet = commitStreak(newPet(NOW), NOW)
+  expect(streakOf(pet, NOW)).toBe(1)
+  expect(commitStreak(pet, NOW + 1000)).toBe(pet)
+  pet = commitStreak(pet, NOW + DAY_MS)
+  expect(streakOf(pet, NOW + DAY_MS)).toBe(2)
+  expect(streakOf(pet, NOW + 2 * DAY_MS)).toBe(2)
+  expect(streakOf(pet, NOW + 3 * DAY_MS)).toBe(0)
+  expect(commitStreak(pet, NOW + 5 * DAY_MS).streak).toBe(1)
+})
+
+test('a pet saved by 0.1.0 is kept, and a new color is remembered', async ($, on) => {
+  const old = { name: 'Mochi', bornAt: NOW - DAY_MS, updatedAt: NOW, food: 50, joy: 40, xp: 75 }
+  expect(isPet(old)).toBe(true)
+  setup(on, { [PET_KEY]: old })
+  await start($)
+  expect(await stats($)).toMatchObject({ name: 'Mochi', stage: 'Kid', xp: 75, food: 50, joy: 40, streak: 0 })
+  expect((await ask($, 'color')).text).toMatch(/New color/)
+  expect(await stats($)).toMatchObject({ name: 'Mochi', xp: 75 })
+})
+
+test('a tool call in progress changes what the pet holds', async ($, on) => {
+  const { clock } = setup(on, { [PET_KEY]: { ...newPet(NOW), xp: 60 } })
+  recordBlits(on)
+  await start($)
+  const ui = await mountAbove($, 'terminal', { ...WIDE, isWorking: true })
+  const line = async () => (await textsOf(ui)).find(t => t.startsWith('"'))
+  const idle = await line()
+  await $.tool.call({ tool: 'Read', file_path: 'a.ts' })
+  await clock.advance(500)
+  expect(await line()).not.toBe(idle)
+  await ui.unmount()
 })
