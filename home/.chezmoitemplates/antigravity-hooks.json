@@ -1,0 +1,62 @@
+{{- $ownGuard := false -}}
+{{- $ownLint := false -}}
+{{- if trim .chezmoi.stdin -}}
+{{-   $live := .chezmoi.stdin | fromJson -}}
+{{-   with get $live "safety-guard" -}}
+{{-     if contains "agy-statusline" (. | toJson) -}}
+{{-       $ownGuard = true -}}
+{{-     end -}}
+{{-   end -}}
+{{-   with get $live "post-edit-lint" -}}
+{{-     if contains "agy-statusline" (. | toJson) -}}
+{{-       $ownLint = true -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- $runner := printf "%s %s/.gemini/antigravity-cli/statusline.py" (includeTemplate "python-path" .) .chezmoi.homeDir -}}
+{{- if eq .chezmoi.os "windows" -}}
+{{-   if stat "D:/.local/bin/agy-statusline.exe" -}}
+{{-     $runner = "D:/.local/bin/agy-statusline.exe" -}}
+{{-   else if stat (printf "%s/.local/bin/agy-statusline.exe" .chezmoi.homeDir) -}}
+{{-     $runner = printf "%s/.local/bin/agy-statusline.exe" .chezmoi.homeDir -}}
+{{-   end -}}
+{{- else if stat (printf "%s/.local/bin/agy-statusline" .chezmoi.homeDir) -}}
+{{-   $runner = printf "%s/.local/bin/agy-statusline" .chezmoi.homeDir -}}
+{{- end -}}
+{
+{{- $comma := false -}}
+{{- if not $ownGuard }}
+  "safety-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{ $runner }} --hook-guard",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+{{-   $comma = true -}}
+{{- end -}}
+{{- if not $ownLint -}}
+{{-   if $comma }},{{ end }}
+  "post-edit-lint": {
+    "PostToolUse": [
+      {
+        "matcher": "edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{ $runner }} --hook-lint",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+{{- end }}
+}

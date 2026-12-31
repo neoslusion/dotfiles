@@ -313,9 +313,132 @@ def _pick_quota(j):
     return round(best[0] * 100), best[1]
 
 
+# Solarized Osaka Vivid 24-bit RGB palette (synced with agy-statusline.rs & solarized-osaka.nvim)
+OSAKA_BORDER = (11, 70, 84)       # #0b4654
+OSAKA_MUTED = (101, 123, 131)     # #657b83
+OSAKA_DIM = (88, 110, 117)        # #586e75
+OSAKA_FG_BRIGHT = (238, 232, 213) # #eee8d5 (base2)
+OSAKA_CYAN = (41, 212, 198)       # #29d4c6
+OSAKA_BLUE = (48, 156, 232)       # #309ce8
+OSAKA_GREEN = (133, 153, 0)       # #859900
+OSAKA_GREEN_HI = (152, 187, 38)   # #98bb26
+OSAKA_YELLOW = (255, 191, 0)      # #ffbf00
+OSAKA_ORANGE = (203, 75, 22)      # #cb4b16
+OSAKA_RED = (220, 50, 47)         # #dc322f
+OSAKA_MAGENTA = (211, 54, 130)    # #d33682
+OSAKA_VIOLET = (108, 113, 196)    # #6c71c4
+
+
+def _render_title(j):
+    ws = j.get("workspace") or {}
+    cwd = (ws.get("current_dir") if isinstance(ws, dict) else None) or j.get("cwd") or "."
+    norm_cwd = os.path.normpath(cwd)
+    folder = os.path.basename(norm_cwd) or norm_cwd
+    gd = _find_git_dir(norm_cwd)
+    branch = _read_head_branch(gd)[0] if gd else ""
+    repo = f"{folder} ({branch})" if branch else folder
+    if j.get("tool_confirmation_pending"):
+        return f"\u25B2 APPROVE \u00B7 {repo}"
+    state = j.get("agent_state") or "idle"
+    return {
+        "error": f"\u2716 ERR \u00B7 {repo}",
+        "working": f"\u26A1 {repo} \u00B7 Working",
+        "tool_use": f"\u25B8 {repo} \u00B7 Running tool",
+        "reviewing": f"\u25C8 {repo} \u00B7 Review",
+        "authenticating": f"\u25CC {repo} \u00B7 Starting",
+        "initializing": f"\u25CC {repo} \u00B7 Starting",
+    }.get(state, f"\u2726 {repo} \u00B7 AGY")
+
+
+def _run_hook_guard(j):
+    tc = j.get("toolCall") or {}
+    args = tc.get("args") if isinstance(tc, dict) else {}
+    cmd_raw = ""
+    if isinstance(args, dict):
+        cmd_raw = str(args.get("CommandLine") or args.get("command") or args.get("commandLine") or "")
+    norm = " ".join(cmd_raw.lower().split())
+
+    if "rm -rf / " in norm or norm.endswith("rm -rf /") or "rm -fr / " in norm or norm.endswith("rm -fr /"):
+        return json.dumps({"decision": "deny", "reason": "Blocked destructive root wipe (rm -rf /)."})
+    if "format c:" in norm or "format d:" in norm:
+        return json.dumps({"decision": "deny", "reason": "Blocked drive format command."})
+    if (
+        "remove-item" in norm
+        and "-recurse" in norm
+        and "-force" in norm
+        and (" c:\\" in norm or " d:\\" in norm or norm.endswith(" c:") or norm.endswith(" d:"))
+    ):
+        return json.dumps({"decision": "deny", "reason": "Blocked recursive force-delete targeting drive root."})
+    if (
+        "git push" in norm
+        and (" --force" in norm or " -f " in norm or norm.endswith(" -f"))
+        and "--force-with-lease" not in norm
+        and (" main" in norm or " master" in norm)
+    ):
+        return json.dumps({
+            "decision": "deny",
+            "reason": "Blocked force-push to main/master (use --force-with-lease on a feature branch).",
+        })
+    if "--no-verify" in norm:
+        return json.dumps({"decision": "ask", "reason": "Command passes --no-verify (bypasses git hooks). Confirm?"})
+    if "git reset --hard" in norm:
+        return json.dumps({"decision": "ask", "reason": "git reset --hard discards uncommitted work. Confirm?"})
+    if "git clean" in norm and ("-fd" in norm or "-fx" in norm or "-df" in norm):
+        return json.dumps({"decision": "ask", "reason": "git clean deletes untracked files permanently. Confirm?"})
+    return json.dumps({"decision": "allow"})
+
+
+def _find_ruff(path_str):
+    cur = os.path.dirname(os.path.abspath(path_str))
+    rel = os.path.join(".venv", "Scripts", "ruff.exe") if os.name == "nt" else os.path.join(".venv", "bin", "ruff")
+    while True:
+        cand = os.path.join(cur, rel)
+        if os.path.isfile(cand):
+            return cand
+        parent = os.path.dirname(cur)
+        if not parent or parent == cur:
+            return "ruff"
+        cur = parent
+
+
+def _run_hook_lint(j):
+    if j.get("error"):
+        return "{}"
+    tc = j.get("toolCall") or {}
+    args = tc.get("args") if isinstance(tc, dict) else {}
+    path_str = str(args.get("Path") or args.get("path") or "") if isinstance(args, dict) else ""
+    if not path_str.lower().endswith(".py") or not os.path.isfile(path_str):
+        return "{}"
+    try:
+        import subprocess
+        kwargs = {
+            "capture_output": True,
+            "text": True,
+            "timeout": 3.0,
+            "encoding": "utf-8",
+            "errors": "replace",
+        }
+        if os.name == "nt":
+            kwargs["creationflags"] = 0x08000000
+        p = subprocess.run([_find_ruff(path_str), "check", "--output-format=concise", "--no-fix", path_str], **kwargs)
+        if p.returncode == 0:
+            return "{}"
+        lines = [ln for ln in (p.stdout or "").strip().splitlines() if ln.strip()][:12]
+        if not lines:
+            return "{}"
+        msg = f"File edit succeeded, but ruff reported lint issues in {path_str}:\n" + "\n".join(lines)
+        return json.dumps({"overwriteResult": msg})
+    except Exception:
+        return "{}"
+
+
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+    mode_title = "--title" in sys.argv[1:]
+    mode_guard = "--hook-guard" in sys.argv[1:]
+    mode_lint = "--hook-lint" in sys.argv[1:]
 
     raw = ""
     try:
@@ -330,16 +453,31 @@ def main():
     except Exception:
         j = {}
 
-    def fg(code, s):
-        return f"\x1b[38;5;{code}m{s}\x1b[0m"
+    if mode_title:
+        sys.stdout.write(_render_title(j) + "\n")
+        sys.stdout.flush()
+        return
 
-    def fg_bold(code, s):
-        return f"\x1b[1;38;5;{code}m{s}\x1b[0m"
+    if mode_guard:
+        sys.stdout.write(_run_hook_guard(j) + "\n")
+        sys.stdout.flush()
+        return
+
+    if mode_lint:
+        sys.stdout.write(_run_hook_lint(j) + "\n")
+        sys.stdout.flush()
+        return
+
+    def fg(c, s):
+        return f"\x1b[38;2;{c[0]};{c[1]};{c[2]}m{s}\x1b[0m"
+
+    def fg_bold(c, s):
+        return f"\x1b[1;38;2;{c[0]};{c[1]};{c[2]}m{s}\x1b[0m"
 
     cols = int(j.get("terminal_width") or 120)
     is_wide = cols >= 135
     is_narrow = cols < 100
-    sep = f" {fg(238, '\u2502')} "
+    sep = f" {fg(OSAKA_BORDER, '\u2502')} "
 
     # 1. Identity & State: Gemini 4-point sparkle (✦) fused with Model + live state/mode badges
     model = j.get("model") or {}
@@ -351,36 +489,36 @@ def main():
 
     state = j.get("agent_state") or "idle"
     brand_icon = {
-        "error": fg_bold(203, "\u2716 ERR"),
-        "working": fg_bold(51, "\u2726"),
-        "tool_use": fg_bold(177, "\u25B8"),
-        "reviewing": fg_bold(220, "\u25C8"),
-        "authenticating": fg(81, "\u25CC"),
-        "initializing": fg(81, "\u25CC"),
-    }.get(state, fg(75, "\u2726"))
+        "error": fg_bold(OSAKA_RED, "\u2716 ERR"),
+        "working": fg_bold(OSAKA_CYAN, "\u2726"),
+        "tool_use": fg_bold(OSAKA_MAGENTA, "\u25B8"),
+        "reviewing": fg_bold(OSAKA_YELLOW, "\u25C8"),
+        "authenticating": fg(OSAKA_BLUE, "\u25CC"),
+        "initializing": fg(OSAKA_BLUE, "\u25CC"),
+    }.get(state, fg(OSAKA_CYAN, "\u2726"))
 
     id_seg = ""
     if j.get("tool_confirmation_pending"):
-        id_seg += fg_bold(220, "\u25B2 APPROVE") + " "
-    id_seg += f"{brand_icon} {fg(255, model_label)}"
+        id_seg += fg_bold(OSAKA_YELLOW, "\u25B2 APPROVE") + " "
+    id_seg += f"{brand_icon} {fg(OSAKA_FG_BRIGHT, model_label)}"
 
     vim = j.get("vim") or {}
     if isinstance(vim, dict) and vim.get("mode"):
-        vm = {"NORMAL": ("N", 75), "INSERT": ("I", 114), "VISUAL": ("V", 177), "VISUAL LINE": ("VL", 177)}.get(vim["mode"])
+        vm = {"NORMAL": ("N", OSAKA_BLUE), "INSERT": ("I", OSAKA_GREEN), "VISUAL": ("V", OSAKA_MAGENTA), "VISUAL LINE": ("VL", OSAKA_MAGENTA)}.get(vim["mode"])
         if vm:
             id_seg += " " + fg_bold(vm[1], vm[0])
 
     cmode = j.get("cycle_mode")
     if cmode == "plan":
-        id_seg += " " + fg_bold(141, "PLAN")
+        id_seg += " " + fg_bold(OSAKA_VIOLET, "PLAN")
     elif cmode == "auto":
-        id_seg += " " + fg_bold(214, "AUTO")
+        id_seg += " " + fg_bold(OSAKA_YELLOW, "AUTO")
     elif cmode == "accept-edits":
-        id_seg += " " + fg(114, "EDIT")
+        id_seg += " " + fg(OSAKA_GREEN, "EDIT")
 
     sandbox = j.get("sandbox") or {}
     if isinstance(sandbox, dict) and sandbox.get("enabled") is True:
-        id_seg += " " + fg(114, "SBX")
+        id_seg += " " + fg(OSAKA_GREEN, "SBX")
 
     # 2. Workspace + Git (paired into a single cohesive repo group)
     ws = j.get("workspace") or {}
@@ -388,36 +526,36 @@ def main():
     proj = ws.get("project_dir") if isinstance(ws, dict) else None
     norm_cwd = os.path.normpath(cwd)
     path_label = (os.path.basename(norm_cwd) or norm_cwd) if is_narrow else _format_workspace(norm_cwd, proj)
-    repo_seg = fg(117, path_label)
+    repo_seg = fg(OSAKA_BLUE, path_label)
 
     vcs = j.get("vcs") or {}
     vcs_type = vcs.get("type") if isinstance(vcs, dict) else None
     git = _get_git_info(norm_cwd) if vcs_type not in ("jj", "hg") else {"branch": ""}
     if git.get("branch"):
         bdisp = f"@{git['branch']}" if git["detached"] else git["branch"]
-        bcol = 203 if (git["conflicts"] > 0 or git["op"]) else (214 if git["detached"] else 114)
+        bcol = OSAKA_RED if (git["conflicts"] > 0 or git["op"]) else (OSAKA_YELLOW if git["detached"] else OSAKA_GREEN)
         repo_seg += " " + fg(bcol, f"\uE0A0 {bdisp}")
         if git["op"]:
-            repo_seg += fg_bold(203, f" !{git['op']}")
+            repo_seg += fg_bold(OSAKA_RED, f" !{git['op']}")
         if git["conflicts"] > 0:
-            repo_seg += fg_bold(203, f" !{git['conflicts']}")
+            repo_seg += fg_bold(OSAKA_RED, f" !{git['conflicts']}")
         if git["unstaged"] > 0:
-            repo_seg += fg(214, f" *{git['unstaged']}")
+            repo_seg += fg(OSAKA_YELLOW, f" *{git['unstaged']}")
         if git["staged"] > 0:
-            repo_seg += fg(120, f" +{git['staged']}")
+            repo_seg += fg(OSAKA_GREEN_HI, f" +{git['staged']}")
         if not is_narrow and git["untracked"] > 0:
-            repo_seg += fg(245, f" ?{git['untracked']}")
+            repo_seg += fg(OSAKA_MUTED, f" ?{git['untracked']}")
         if not is_narrow:
             if git["ahead"] > 0:
-                repo_seg += fg(114, f" \u2191{git['ahead']}")
+                repo_seg += fg(OSAKA_GREEN, f" \u2191{git['ahead']}")
             if git["behind"] > 0:
-                repo_seg += fg(203, f" \u2193{git['behind']}")
+                repo_seg += fg(OSAKA_RED, f" \u2193{git['behind']}")
             if is_wide and git["stashes"] > 0:
-                repo_seg += fg(75, f" \u2261{git['stashes']}")
+                repo_seg += fg(OSAKA_CYAN, f" \u2261{git['stashes']}")
     elif isinstance(vcs, dict) and vcs.get("branch"):
-        repo_seg += " " + fg(114, f"\uE0A0 {vcs['branch']}")
+        repo_seg += " " + fg(OSAKA_GREEN, f"\uE0A0 {vcs['branch']}")
         if vcs.get("dirty"):
-            repo_seg += fg(214, "*")
+            repo_seg += fg(OSAKA_YELLOW, "*")
 
     # 3. Context Window
     ctx_seg = ""
@@ -426,7 +564,7 @@ def main():
         try:
             used_pct = float(ctx["used_percentage"])
             win_size = int(ctx.get("context_window_size") or 0)
-            cc = 203 if used_pct >= 85 else (214 if used_pct >= 65 else 114)
+            cc = OSAKA_RED if used_pct >= 85 else (OSAKA_YELLOW if used_pct >= 65 else OSAKA_CYAN)
             pct_txt = fg_bold(cc, f"{used_pct:.1f}%") if used_pct >= 85 else fg(cc, f"{used_pct:.1f}%")
             if is_narrow:
                 ctx_seg = pct_txt
@@ -440,14 +578,14 @@ def main():
                         used_tok = int(cur_u.get("input_tokens") or 0) + int(cur_u.get("cache_read_input_tokens") or 0) + int(cur_u.get("cache_creation_input_tokens") or 0)
                     if used_tok <= 0:
                         used_tok = round((used_pct / 100.0) * win_size)
-                    detail += fg(245, f" {_fmt_tokens(used_tok)}/{_fmt_tokens(win_size)}")
+                    detail += fg(OSAKA_MUTED, f" {_fmt_tokens(used_tok)}/{_fmt_tokens(win_size)}")
                 elif win_size > 0:
-                    detail += fg(245, f"/{_fmt_tokens(win_size)}")
+                    detail += fg(OSAKA_MUTED, f"/{_fmt_tokens(win_size)}")
                 if is_wide and cur_u:
                     inp = int(cur_u.get("input_tokens") or 0)
                     cr = int(cur_u.get("cache_read_input_tokens") or 0)
                     if cr > 0 and (inp + cr) > 0:
-                        detail += fg(244, f" \u21BA{round(cr * 100 / (inp + cr))}%")
+                        detail += fg(OSAKA_DIM, f" \u21BA{round(cr * 100 / (inp + cr))}%")
                 ctx_seg = f"{bar} {pct_txt}{detail}"
         except Exception:
             pass
@@ -457,7 +595,7 @@ def main():
     q = _pick_quota(j)
     if q is not None:
         q_pct, reset_s = q
-        q_col = 203 if q_pct < 20 else (214 if q_pct < 50 else 114)
+        q_col = OSAKA_RED if q_pct < 20 else (OSAKA_ORANGE if q_pct < 50 else OSAKA_GREEN)
         lbl = f"\u23F1 {q_pct}%\u00B7{_fmt_duration(reset_s)}" if (reset_s and not is_narrow) else f"\u23F1 {q_pct}%"
         quota_seg = fg_bold(q_col, lbl) if q_pct < 20 else fg(q_col, lbl)
 
@@ -469,13 +607,13 @@ def main():
     artifact_count = int(j.get("artifact_count") or 0)
     act_parts = []
     if running_subs > 0:
-        act_parts.append(fg(177, f"\u2295{running_subs}"))
+        act_parts.append(fg(OSAKA_MAGENTA, f"\u2295{running_subs}"))
     if task_count > 0:
-        act_parts.append(fg(81, f"\u27F3{task_count}"))
+        act_parts.append(fg(OSAKA_VIOLET, f"\u27F3{task_count}"))
     if pending_input > 0:
-        act_parts.append(fg_bold(220, f"\u00BB{pending_input}"))
+        act_parts.append(fg_bold(OSAKA_YELLOW, f"\u00BB{pending_input}"))
     if is_wide and artifact_count > 0:
-        act_parts.append(fg(117, f"\u25C6{artifact_count}"))
+        act_parts.append(fg(OSAKA_BLUE, f"\u25C6{artifact_count}"))
     act_seg = " ".join(act_parts)
 
     # 8. Cost
@@ -489,7 +627,7 @@ def main():
                     v = float(usd)
                     if v >= 0.005:
                         prefix = "~$" if cost.get("estimated") else "$"
-                        cost_seg = fg(213, f"{prefix}{v:.2f}")
+                        cost_seg = fg(OSAKA_MAGENTA, f"{prefix}{v:.2f}")
                 except Exception:
                     pass
 
