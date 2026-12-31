@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Claude Code statusline — cross-platform fallback mirroring cc-statusline.rs.
-# Replaces context-meter's above-prompt band with one crisp bottom line:
+# One crisp bottom line:
 #   [✻ Model + atis] │ [Workspace  branch + git] │ [Context bar + tokens + cache] │ [5h/7d limits] │ [$cost]
 import json
 import os
