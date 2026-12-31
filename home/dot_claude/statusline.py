@@ -310,12 +310,12 @@ def _fmt_countdown(secs):
 
 def _runs_out_in(pct, resets_in, window):
     """Seconds until the limit runs out at the average pace since the window opened, if that is
-    before the reset. None early in a window or at low use, where the average says little."""
+    well before the reset (a tenth of the window or more). None early in a window or at low use, where the average says little."""
     elapsed = window - resets_in
     if not 10 <= pct < 100 or elapsed < window // 10:
         return None
     left = int((100 - pct) * elapsed / pct)
-    return left if left < resets_in else None
+    return left if left + window // 10 <= resets_in else None
 
 
 def _context_bar(pct, width):
@@ -505,15 +505,15 @@ def main():
                     if not is_narrow and b.get("resets_at") is not None:
                         ra = round(float(b["resets_at"]))
                         if ra > now:
-                            txt += f"\u00B7{_fmt_duration(ra - now)}"
+                            txt += f" \u21BB{_fmt_duration(ra - now)}"
                             out = _runs_out_in(float(b["used_percentage"]), ra - now, window)
                             if out is not None:
-                                forecast = fg_bold(OSAKA_RED, f" out ~{_fmt_countdown(out)}")
+                                forecast = fg_bold(OSAKA_RED, f" \u26A0 empty in {_fmt_countdown(out)}")
                     rparts.append((fg_bold(col, txt) if pct_i >= 80 else fg(col, txt)) + forecast)
                 except Exception:
                     pass
         if rparts:
-            rate_seg = (" " if is_narrow else "  ").join(rparts)
+            rate_seg = (" " if is_narrow else sep).join(rparts)
 
     # 5. Cost
     cost_seg = ""

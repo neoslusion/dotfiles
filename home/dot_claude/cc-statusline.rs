@@ -3,7 +3,7 @@
 // fallback without a compiler, in step: tests/test_statusline.py checks both.
 //
 // One crisp bottom line:
-//   [✻ Model effort ⚡ atis] │ [Workspace  branch + git PR] │ [Context: % of full window, tokens/window, ⇥ left before compact, ↺ cache hit·time to expiry] │ [5h/7d/$ limits, "out ~" when one runs out before its reset] │ [$cost +/-lines]
+//   [✻ Model effort ⚡ atis] │ [Workspace  branch + git PR] │ [Context: % of full window, tokens/window, ⇥ left before compact, ↺ cache hit·time to expiry] │ [5h/7d/$ limits, ↻ time to reset, "⚠ empty in" when one runs out well before its reset] │ [$cost +/-lines]
 
 use std::collections::HashMap;
 use std::env;
@@ -775,15 +775,16 @@ fn fmt_countdown(secs: u64) -> String {
     }
 }
 
-// Seconds until the limit runs out at the average pace since the window opened, if that is before the
-// reset. Silent early in a window or at low use, where the average says little.
+// Seconds until the limit runs out at the average pace since the window opened, if that is well before
+// the reset (a tenth of the window or more: 30 min of 5h, 17h of 7d). Silent early in a window or at low
+// use, where the average says little.
 fn runs_out_in(pct: f64, resets_in: u64, window: u64) -> Option<u64> {
     let elapsed = window.checked_sub(resets_in)?;
     if !(10.0..100.0).contains(&pct) || elapsed < window / 10 {
         return None;
     }
     let left = ((100.0 - pct) * elapsed as f64 / pct) as u64;
-    (left < resets_in).then_some(left)
+    (left + window / 10 <= resets_in).then_some(left)
 }
 
 // window: the limit's length in seconds, 0 when unknown (no forecast).
@@ -802,9 +803,9 @@ fn fmt_rate_bucket(label: &str, bucket: &JsonVal, now: u64, show_reset: bool, wi
     if show_reset {
         if let Some(resets_at) = bucket.get("resets_at").and_then(JsonVal::as_u64) {
             if resets_at > now {
-                text.push_str(&format!("\u{00B7}{}", fmt_duration_short(resets_at - now)));
+                text.push_str(&format!(" \u{21BB}{}", fmt_duration_short(resets_at - now)));
                 if let Some(left) = runs_out_in(pct, resets_at - now, window) {
-                    forecast = fg_bold(OSAKA_RED, &format!(" out ~{}", fmt_countdown(left)));
+                    forecast = fg_bold(OSAKA_RED, &format!(" \u{26A0} empty in {}", fmt_countdown(left)));
                 }
             }
         }
@@ -1082,7 +1083,7 @@ fn main() {
             }
         }
         if !parts.is_empty() {
-            rate_seg = parts.join(if is_narrow { " " } else { "  " });
+            rate_seg = parts.join(if is_narrow { " " } else { &sep });
         }
     }
 

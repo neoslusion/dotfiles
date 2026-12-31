@@ -42,7 +42,7 @@ def check(cmd):
     def want(name, ok, out):
         if not ok:
             failed.append(name)
-            print(f"FAIL {name}: {out!r}")
+            print(f"FAIL {name}: {out!a}")
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         repo = Path(tmp) / "repo"
@@ -87,14 +87,22 @@ def check(cmd):
         want("dirty feature branch is not red", RED_BOLD not in raw and "feat/x *1" in txt, raw)
 
         for name, limits, expect in [
-            ("fast pace: 60% after 2h", {"five_hour": limit(60, 3 * HOUR + 30)}, "out ~1h19m"),
+            ("fast pace: 60% after 2h", {"five_hour": limit(60, 3 * HOUR + 30)}, "\u26a0 empty in 1h19m"),
             ("slow pace: 30% after 4h", {"five_hour": limit(30, HOUR)}, None),
             ("too early: 15% after 10m", {"five_hour": limit(15, 5 * HOUR - 600)}, None),
             ("used up", {"five_hour": limit(100, HOUR)}, None),
-            ("week: 80% after 4 days", {"seven_day": limit(80, 3 * 24 * HOUR + 30)}, "out ~23h59m"),
+            ("week: 80% after 4 days", {"seven_day": limit(80, 3 * 24 * HOUR + 30)}, "\u26a0 empty in 23h59m"),
+            ("just before the reset: 12% on day one", {"seven_day": limit(12, 7 * 24 * HOUR - 70_000)}, None),
+            ("just before the reset: 42% after 2h", {"five_hour": limit(42, 3 * HOUR)}, None),
         ]:
             txt = render(rate_limits=limits)[1]
-            want(name, (expect in txt) if expect else ("out ~" not in txt), txt)
+            want(name, (expect in txt) if expect else ("empty in" not in txt), txt)
+
+        both = {"five_hour": limit(20, 4 * HOUR), "seven_day": limit(12, 6 * 24 * HOUR)}
+        txt = render(rate_limits=both)[1]
+        want("limits show their reset", "5h 20% \u21bb4h  \u2502  7d 12% \u21bb6d" in txt, txt)
+        txt = render(width=90, rate_limits=both)[1]
+        want("narrow shows only the share used", "5h 20% 7d 12%" in txt, txt)
 
         txt = render(cost={"total_cost_usd": 1.5, "total_duration_ms": 7_200_000})[1]
         want("session time is gone", "$1.50" in txt and "2h00m" not in txt, txt)
