@@ -9,6 +9,7 @@
 AppData
 PowerShell
 .wslconfig
+.claude/cc-statusline.rs
 .secrets/env.ps1
 {{- end }}
 

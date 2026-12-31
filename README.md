@@ -85,6 +85,14 @@ Run `pre-commit install` once per clone: it runs gitleaks on every commit.
 `~/.secrets/env.sh` (zsh) or `~\.secrets\env.ps1` (pwsh), and log in with
 `claude` / `codex login`.
 
+## Claude Code status line
+
+New machines run `~/.claude/statusline.py`. `~/.claude/cc-statusline.rs` is a
+faster compiled version for Windows. chezmoi deploys only its source, so build
+it with the `rustc` command at the top of the file, then set
+`statusLine.command` in `~/.claude/settings.json` to the program. Later applies
+keep that setting. Rebuild after every change to the source.
+
 ## Claude Code mods
 
 `home/dot_claude/mods/` deploys to `~/.claude/mods/`: `pretty-tools` (tool calls
