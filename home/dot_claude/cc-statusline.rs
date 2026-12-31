@@ -206,12 +206,29 @@ impl<'a> Parser<'a> {
     }
 }
 
-fn fg(code: u8, s: &str) -> String {
-    format!("\x1b[38;5;{}m{}\x1b[0m", code, s)
+// Solarized Osaka Vivid 24-bit RGB palette (synced with solarized-osaka.nvim & Claude/AGY themes)
+type Rgb = (u8, u8, u8);
+const OSAKA_BORDER: Rgb = (11, 70, 84);      // #0b4654
+const OSAKA_MUTED: Rgb = (101, 123, 131);    // #657b83
+const OSAKA_DIM: Rgb = (88, 110, 117);       // #586e75
+const OSAKA_FG: Rgb = (158, 171, 172);       // #9eabac
+const OSAKA_FG_BRIGHT: Rgb = (238, 232, 213);// #eee8d5 (base2)
+const OSAKA_CYAN: Rgb = (41, 212, 198);      // #29d4c6
+const OSAKA_BLUE: Rgb = (48, 156, 232);      // #309ce8
+const OSAKA_GREEN: Rgb = (133, 153, 0);      // #859900
+const OSAKA_GREEN_HI: Rgb = (152, 187, 38);  // #98bb26
+const OSAKA_YELLOW: Rgb = (255, 191, 0);     // #ffbf00
+const OSAKA_ORANGE: Rgb = (251, 114, 74);    // #fb724a (Claude accent from solarized-osaka.json)
+const OSAKA_RED: Rgb = (220, 50, 47);        // #dc322f
+const OSAKA_MAGENTA: Rgb = (211, 54, 130);   // #d33682
+const OSAKA_VIOLET: Rgb = (108, 113, 196);   // #6c71c4
+
+fn fg(c: Rgb, s: &str) -> String {
+    format!("\x1b[38;2;{};{};{}m{}\x1b[0m", c.0, c.1, c.2, s)
 }
 
-fn fg_bold(code: u8, s: &str) -> String {
-    format!("\x1b[1;38;5;{}m{}\x1b[0m", code, s)
+fn fg_bold(c: Rgb, s: &str) -> String {
+    format!("\x1b[1;38;2;{};{};{}m{}\x1b[0m", c.0, c.1, c.2, s)
 }
 
 fn cache_dir() -> PathBuf {
@@ -691,11 +708,11 @@ fn fmt_rate_bucket(label: &str, bucket: &JsonVal, now: u64, show_reset: bool) ->
     let pct = bucket.get("used_percentage").and_then(JsonVal::as_f64)?;
     let pct_i = pct.round().clamp(0.0, 100.0) as i64;
     let col = if pct_i >= 80 {
-        203
+        OSAKA_RED
     } else if pct_i >= 50 {
-        214
+        OSAKA_YELLOW
     } else {
-        114
+        OSAKA_GREEN
     };
     let mut text = format!("{} {}%", label, pct_i);
     if show_reset {
@@ -714,13 +731,13 @@ fn fmt_rate_bucket(label: &str, bucket: &JsonVal, now: u64, show_reset: bool) ->
 
 // Minutes until the prompt cache expires. The next message after that re-sends the whole chat uncached.
 // Only moves while idle because settings.json gives statusLine a refreshInterval.
-fn cache_left(root: &JsonVal, now: u64) -> Option<(u8, String)> {
+fn cache_left(root: &JsonVal, now: u64) -> Option<(Rgb, String)> {
     let expires_at = root.get("prompt_cache")?.get("expires_at").and_then(JsonVal::as_u64)?;
     if expires_at <= now {
-        return Some((245, "cold".to_string()));
+        return Some((OSAKA_MUTED, "cold".to_string()));
     }
     let mins = (expires_at - now).div_ceil(60);
-    Some((if mins <= 10 { 214 } else { 114 }, format!("{}m", mins)))
+    Some((if mins <= 10 { OSAKA_YELLOW } else { OSAKA_GREEN }, format!("{}m", mins)))
 }
 
 fn main() {
@@ -747,7 +764,7 @@ fn main() {
         .unwrap_or(140);
     let is_wide = cols >= 135;
     let is_narrow = cols < 100;
-    let sep = format!(" {} ", fg(238, "\u{2502}"));
+    let sep = format!(" {} ", fg(OSAKA_BORDER, "\u{2502}"));
 
     // 1. Identity: Claude ✻ fused with Model (+ atis routing latch if present)
     let raw_model = root
@@ -764,17 +781,17 @@ fn main() {
     } else {
         raw_model.to_string()
     };
-    let mut id_seg = format!("{} {}", fg(213, "\u{273B}"), fg_bold(255, &model_label));
+    let mut id_seg = format!("{} {}", fg(OSAKA_ORANGE, "\u{273B}"), fg_bold(OSAKA_FG_BRIGHT, &model_label));
     if let Some(level) = root
         .get("effort")
         .and_then(|e| e.get("level"))
         .and_then(JsonVal::as_str)
         .filter(|s| !s.is_empty())
     {
-        id_seg.push_str(&fg(245, &format!(" {}", level)));
+        id_seg.push_str(&fg(OSAKA_MUTED, &format!(" {}", level)));
     }
     if matches!(root.get("fast_mode"), Some(JsonVal::Bool(true))) {
-        id_seg.push_str(&fg(220, " \u{26A1}"));
+        id_seg.push_str(&fg(OSAKA_YELLOW, " \u{26A1}"));
     }
 
     if let Some(transcript) = root.get("transcript_path").and_then(JsonVal::as_str).filter(|s| !s.is_empty()) {
@@ -782,7 +799,7 @@ fn main() {
         if !atis.is_empty() {
             let short_atis: String = atis.chars().take(6).collect();
             id_seg.push(' ');
-            id_seg.push_str(&fg_bold(203, &format!("atis:{}", short_atis)));
+            id_seg.push_str(&fg_bold(OSAKA_RED, &format!("atis:{}", short_atis)));
         }
     }
 
@@ -816,7 +833,7 @@ fn main() {
     } else {
         format_workspace_label(&cwd_str, base_dir)
     };
-    let mut repo_seg = fg(117, &path_label);
+    let mut repo_seg = fg(OSAKA_BLUE, &path_label);
 
     if !git.branch.is_empty() {
         let branch_disp = if git.detached {
@@ -825,44 +842,44 @@ fn main() {
             git.branch.clone()
         };
         let branch_col = if git.conflicts > 0 || !git.op_state.is_empty() {
-            203
+            OSAKA_RED
         } else if git.detached {
-            214
+            OSAKA_YELLOW
         } else {
-            114
+            OSAKA_GREEN
         };
         repo_seg.push(' ');
         repo_seg.push_str(&fg(branch_col, &format!("\u{E0A0} {}", branch_disp)));
         if !git.op_state.is_empty() {
-            repo_seg.push_str(&fg_bold(203, &format!(" !{}", git.op_state)));
+            repo_seg.push_str(&fg_bold(OSAKA_RED, &format!(" !{}", git.op_state)));
         }
         if git.conflicts > 0 {
-            repo_seg.push_str(&fg_bold(203, &format!(" !{}", git.conflicts)));
+            repo_seg.push_str(&fg_bold(OSAKA_RED, &format!(" !{}", git.conflicts)));
         }
         if git.unstaged > 0 {
-            repo_seg.push_str(&fg(214, &format!(" *{}", git.unstaged)));
+            repo_seg.push_str(&fg(OSAKA_YELLOW, &format!(" *{}", git.unstaged)));
         }
         if git.staged > 0 {
-            repo_seg.push_str(&fg(120, &format!(" +{}", git.staged)));
+            repo_seg.push_str(&fg(OSAKA_GREEN_HI, &format!(" +{}", git.staged)));
         }
         if !is_narrow && git.untracked > 0 {
-            repo_seg.push_str(&fg(245, &format!(" ?{}", git.untracked)));
+            repo_seg.push_str(&fg(OSAKA_MUTED, &format!(" ?{}", git.untracked)));
         }
         if !is_narrow {
             if git.ahead > 0 {
-                repo_seg.push_str(&fg(114, &format!(" \u{2191}{}", git.ahead)));
+                repo_seg.push_str(&fg(OSAKA_GREEN, &format!(" \u{2191}{}", git.ahead)));
             }
             if git.behind > 0 {
-                repo_seg.push_str(&fg(203, &format!(" \u{2193}{}", git.behind)));
+                repo_seg.push_str(&fg(OSAKA_RED, &format!(" \u{2193}{}", git.behind)));
             }
             if is_wide && git.stashes > 0 {
-                repo_seg.push_str(&fg(75, &format!(" \u{2261}{}", git.stashes)));
+                repo_seg.push_str(&fg(OSAKA_CYAN, &format!(" \u{2261}{}", git.stashes)));
             }
         }
     }
     if !is_narrow {
         if let Some(num) = root.get("pr").and_then(|p| p.get("number")).and_then(JsonVal::as_u64) {
-            repo_seg.push_str(&fg(141, &format!(" PR#{}", num)));
+            repo_seg.push_str(&fg(OSAKA_VIOLET, &format!(" PR#{}", num)));
         }
     }
 
@@ -898,11 +915,11 @@ fn main() {
         if let Some(fill_pct) = fill_pct {
             let used_pct = compact_pct.unwrap_or(fill_pct);
             let cc = if used_pct >= 85.0 {
-                203
+                OSAKA_RED
             } else if used_pct >= 65.0 {
-                214
+                OSAKA_YELLOW
             } else {
-                114
+                OSAKA_CYAN
             };
             let pct_str = format!("{}%", fill_pct.round().clamp(0.0, 100.0) as u64);
             let pct_text = if used_pct >= 85.0 { fg_bold(cc, &pct_str) } else { fg(cc, &pct_str) };
@@ -912,10 +929,10 @@ fn main() {
                 let bar = fg(cc, &context_bar(fill_pct, if is_wide { 8 } else { 6 }));
                 let mut detail = String::new();
                 if used_tok > 0 && win_size > 0 {
-                    detail.push_str(&fg(250, &format!(" {}", fmt_tokens(used_tok))));
-                    detail.push_str(&fg(242, &format!("/{}", fmt_tokens(win_size))));
+                    detail.push_str(&fg(OSAKA_FG, &format!(" {}", fmt_tokens(used_tok))));
+                    detail.push_str(&fg(OSAKA_DIM, &format!("/{}", fmt_tokens(win_size))));
                 } else if win_size > 0 {
-                    detail.push_str(&fg(242, &format!(" /{}", fmt_tokens(win_size))));
+                    detail.push_str(&fg(OSAKA_DIM, &format!(" /{}", fmt_tokens(win_size))));
                 }
                 // Tokens left before auto-compact: the compact window is used_tok / (used_pct / 100).
                 if is_wide && compact_pct.is_some() && used_tok > 0 && used_pct >= 1.0 {
@@ -933,12 +950,12 @@ fn main() {
                         .map(|r| if r <= 1.0 { r * 100.0 } else { r })
                         .or_else(|| usage_sum.filter(|(s, _)| *s > 0).map(|(s, cr)| cr as f64 * 100.0 / s as f64));
                     if let Some(h) = hit.filter(|h| *h > 0.0) {
-                        detail.push_str(&fg(244, &format!(" \u{21BA} {}%", h.round() as u64)));
+                        detail.push_str(&fg(OSAKA_DIM, &format!(" \u{21BA} {}%", h.round() as u64)));
                         hit_shown = true;
                     }
                 }
                 if let Some((col, left)) = cache_left(&root, now_secs()) {
-                    detail.push_str(&fg(244, if hit_shown { "\u{00B7}" } else { " \u{21BA} " }));
+                    detail.push_str(&fg(OSAKA_DIM, if hit_shown { "\u{00B7}" } else { " \u{21BA} " }));
                     detail.push_str(&fg(col, &left));
                 }
                 ctx_seg = format!("{} {}{}", bar, pct_text, detail);
@@ -981,21 +998,21 @@ fn main() {
             .and_then(JsonVal::as_f64)
         {
             if usd >= 0.005 {
-                parts.push(fg(213, &format!("${:.2}", usd)));
+                parts.push(fg(OSAKA_MAGENTA, &format!("${:.2}", usd)));
             }
         }
         if let Some(ms) = cost.and_then(|c| c.get("total_duration_ms")).and_then(JsonVal::as_u64) {
             if ms >= 60_000 {
                 let mins = ms / 60_000;
                 let t = if mins >= 60 { format!("{}h{:02}m", mins / 60, mins % 60) } else { format!("{}m", mins) };
-                parts.push(fg(245, &format!("\u{F017} {}", t)));
+                parts.push(fg(OSAKA_MUTED, &format!("\u{F017} {}", t)));
             }
         }
         if is_wide {
             let add = cost.and_then(|c| c.get("total_lines_added")).and_then(JsonVal::as_u64).unwrap_or(0);
             let del = cost.and_then(|c| c.get("total_lines_removed")).and_then(JsonVal::as_u64).unwrap_or(0);
             if add > 0 || del > 0 {
-                parts.push(format!("{}{}", fg(114, &format!("+{}", add)), fg(203, &format!("-{}", del))));
+                parts.push(format!("{}{}", fg(OSAKA_GREEN, &format!("+{}", add)), fg(OSAKA_RED, &format!("-{}", del))));
             }
         }
         cost_seg = parts.join(" ");
