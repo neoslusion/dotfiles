@@ -311,8 +311,173 @@ fn json_escape(s: &str) -> String {
     out
 }
 
+// Split a command line into simple commands (on ; & | newline and parentheses) of unquoted,
+// lowercased words. Backslash is a path separator here, never an escape.
+fn guard_split(cmd: &str) -> Vec<Vec<String>> {
+    let mut segs: Vec<Vec<String>> = vec![Vec::new()];
+    let mut word = String::new();
+    let mut in_word = false;
+    let mut quote: Option<char> = None;
+    for ch in cmd.to_lowercase().chars() {
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            } else {
+                word.push(ch);
+            }
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+            in_word = true;
+            continue;
+        }
+        let ends_command = matches!(ch, ';' | '&' | '|' | '\n' | '(' | ')');
+        if ends_command || ch.is_whitespace() || ch == '`' {
+            if in_word {
+                segs.last_mut().unwrap().push(std::mem::take(&mut word));
+                in_word = false;
+            }
+            if ends_command {
+                segs.push(Vec::new());
+            }
+            continue;
+        }
+        word.push(ch);
+        in_word = true;
+    }
+    if in_word {
+        segs.last_mut().unwrap().push(word);
+    }
+    segs
+}
+
+// A drive root, the filesystem root, a home folder or a top-level system folder.
+fn guard_is_root(target: &str) -> bool {
+    let t = target.replace('\\', "/");
+    let t = t.trim_end_matches('*').trim_end_matches('/');
+    if t.is_empty() {
+        return target.starts_with('/') || target.starts_with('\\');
+    }
+    let b = t.as_bytes();
+    if b.len() == 2 && ((b[1] == b':' && b[0].is_ascii_alphabetic()) || (b[0] == b'/' && b[1].is_ascii_alphabetic())) {
+        return true;
+    }
+    const ROOTS: [&str; 16] = [
+        "~", "$home", "${home}", "$env:home", "$env:userprofile", "%userprofile%", "/home", "/users", "/etc",
+        "/usr", "/var", "/bin", "/lib", "/boot", "c:/users", "c:/windows",
+    ];
+    ROOTS.contains(&t)
+        || ["/home/", "/users/", "c:/users/", "/c/users/"]
+            .iter()
+            .any(|p| t.strip_prefix(p).is_some_and(|rest| !rest.contains('/')))
+}
+
+// 0 = no opinion, 1 = ask, 2 = deny. The strictest command on the line wins.
+fn guard_verdict(cmd: &str, depth: u8) -> (u8, &'static str) {
+    guard_split(cmd)
+        .iter()
+        .map(|seg| guard_segment(seg, depth))
+        .fold((0, ""), |best, v| if v.0 > best.0 { v } else { best })
+}
+
+fn guard_segment(words: &[String], depth: u8) -> (u8, &'static str) {
+    let mut w: Vec<&str> = words.iter().map(String::as_str).collect();
+    // Drop sudo and similar prefixes with their flags, and VAR=value settings.
+    while let Some(first) = w.first().copied() {
+        let drop = match first {
+            "sudo" | "doas" | "command" | "env" | "nohup" | "time" | "exec" | "xargs" | "{" => 1,
+            "-u" | "-g" => 2,
+            _ if first.starts_with('-') => 1,
+            _ if first.contains('=') && !first.contains('/') => 1,
+            _ => break,
+        };
+        w.drain(..drop.min(w.len()));
+    }
+    let Some(first) = w.first().copied() else {
+        return (0, "");
+    };
+    let base = first.rsplit(['/', '\\']).next().unwrap_or(first);
+    let base = base.strip_suffix(".exe").or_else(|| base.strip_suffix(".com")).unwrap_or(base);
+    let args = &w[1..];
+
+    match base {
+        "bash" | "sh" | "zsh" | "pwsh" | "powershell" | "cmd" | "wsl" if depth < 3 => {
+            if let Some(i) = args.iter().position(|a| matches!(*a, "-c" | "-lc" | "-command" | "/c" | "/k")) {
+                return guard_verdict(&args[i + 1..].join(" "), depth + 1);
+            }
+        }
+        "rm" | "remove-item" | "ri" | "rd" | "rmdir" | "del" | "erase" => {
+            let cmd_style = matches!(base, "rd" | "rmdir" | "del" | "erase");
+            let is_flag = |a: &str| a.starts_with('-') || (cmd_style && a.len() == 2 && a.starts_with('/'));
+            let recursive = args.iter().any(|a| {
+                *a == "--recursive"
+                    || a.starts_with("-rec")
+                    || (cmd_style && *a == "/s")
+                    || (a.len() > 1 && a.starts_with('-') && a.contains('r') && a[1..].chars().all(|c| "rfivd".contains(c)))
+            });
+            if recursive && args.iter().any(|a| !is_flag(a) && guard_is_root(a)) {
+                return (2, "Blocked recursive delete of a drive root, home or system folder.");
+            }
+        }
+        "format" | "format-volume" => {
+            let drive = |a: &&str| a.len() == 2 && a.ends_with(':');
+            if base == "format-volume" || args.iter().any(|a| drive(a)) {
+                return (2, "Blocked drive format command.");
+            }
+        }
+        "git" => return guard_git(args),
+        _ => {}
+    }
+    (0, "")
+}
+
+fn guard_git(args: &[&str]) -> (u8, &'static str) {
+    let mut i = 0;
+    while i < args.len() && args[i].starts_with('-') {
+        i += if args[i] == "-c" { 2 } else { 1 }; // -C <dir> and -c <key=value>, lowercased
+    }
+    let Some(sub) = args.get(i).copied() else {
+        return (0, "");
+    };
+    let rest = &args[i + 1..];
+    let short_has = |c: char| rest.iter().any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains(c));
+
+    if sub == "push" {
+        let refs: Vec<&str> = rest.iter().filter(|a| !a.starts_with('-')).skip(1).copied().collect();
+        let force = rest.contains(&"--force") || rest.contains(&"--mirror") || short_has('f');
+        let mut unnamed = refs.is_empty();
+        for r in &refs {
+            let forced = force || r.starts_with('+');
+            let dst = r.trim_start_matches('+').rsplit(':').next().unwrap_or("");
+            let dst = dst.strip_prefix("refs/heads/").unwrap_or(dst);
+            if forced && (dst == "main" || dst == "master") {
+                return (2, "Blocked force-push to main/master (use --force-with-lease on a feature branch).");
+            }
+            unnamed |= dst == "head";
+        }
+        if force && unnamed {
+            return (1, "Force-push without a named branch: it could rewrite main. Confirm?");
+        }
+    }
+    let commit_skips = sub == "commit"
+        && rest.iter().any(|a| a.len() > 1 && a.starts_with('-') && a.contains('n') && a[1..].chars().all(|c| "anmsqv".contains(c)));
+    if rest.contains(&"--no-verify") || commit_skips {
+        return (1, "Command skips git hooks (--no-verify). Confirm?");
+    }
+    if sub == "reset" && rest.contains(&"--hard") {
+        return (1, "git reset --hard discards uncommitted work. Confirm?");
+    }
+    if sub == "clean" && (rest.contains(&"--force") || short_has('f')) && !rest.contains(&"--dry-run") && !short_has('n') {
+        return (1, "git clean deletes untracked files permanently. Confirm?");
+    }
+    (0, "")
+}
+
+// A seatbelt against common accidents, not a sandbox. Keep in step with statusline.py;
+// tests/test_agy_guard.py runs both against the same commands.
 fn run_hook_guard(root: &JsonVal) -> String {
-    let cmd_raw = root
+    let cmd = root
         .get("toolCall")
         .and_then(|tc| tc.get("args"))
         .and_then(|a| {
@@ -322,61 +487,14 @@ fn run_hook_guard(root: &JsonVal) -> String {
         })
         .and_then(JsonVal::as_str)
         .unwrap_or("");
-
-    let norm: String = cmd_raw
-        .to_ascii_lowercase()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-
-    let deny = |reason: &str| {
-        format!(
-            "{{\"decision\":\"deny\",\"reason\":\"{}\"}}",
-            json_escape(reason)
-        )
+    let (level, reason) = guard_verdict(cmd, 0);
+    let decision = match level {
+        2 => "deny",
+        1 => "ask",
+        // No decision keeps Antigravity's normal permission checks; an explicit "allow" approves the command.
+        _ => return "{}".to_string(),
     };
-    let ask = |reason: &str| {
-        format!(
-            "{{\"decision\":\"ask\",\"reason\":\"{}\"}}",
-            json_escape(reason)
-        )
-    };
-
-    // Hard deny catastrophic footguns
-    if norm.contains("rm -rf / ") || norm.ends_with("rm -rf /") || norm.contains("rm -fr / ") || norm.ends_with("rm -fr /") {
-        return deny("Blocked destructive root wipe (rm -rf /).");
-    }
-    if norm.contains("format c:") || norm.contains("format d:") {
-        return deny("Blocked drive format command.");
-    }
-    if norm.contains("remove-item")
-        && norm.contains("-recurse")
-        && norm.contains("-force")
-        && (norm.contains(" c:\\") || norm.contains(" d:\\") || norm.ends_with(" c:") || norm.ends_with(" d:"))
-    {
-        return deny("Blocked recursive force-delete targeting drive root.");
-    }
-    if norm.contains("git push")
-        && (norm.contains(" --force") || norm.contains(" -f ") || norm.ends_with(" -f"))
-        && !norm.contains("--force-with-lease")
-        && (norm.contains(" main") || norm.contains(" master"))
-    {
-        return deny("Blocked force-push to main/master (use --force-with-lease on a feature branch).");
-    }
-
-    // Prompt explicitly on history/hook bypasses
-    if norm.contains("--no-verify") {
-        return ask("Command passes --no-verify (bypasses git hooks). Confirm?");
-    }
-    if norm.contains("git reset --hard") {
-        return ask("git reset --hard discards uncommitted work. Confirm?");
-    }
-    if norm.contains("git clean") && (norm.contains("-fd") || norm.contains("-fx") || norm.contains("-df")) {
-        return ask("git clean deletes untracked files permanently. Confirm?");
-    }
-
-    // Pass through to normal permission rules
-    "{\"decision\":\"allow\"}".to_string()
+    format!("{{\"decision\":\"{}\",\"reason\":\"{}\"}}", decision, json_escape(reason))
 }
 
 fn find_ruff(file_path: &Path) -> PathBuf {

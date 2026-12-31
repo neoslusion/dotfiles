@@ -350,42 +350,154 @@ def _render_title(j):
     }.get(state, f"\u2726 {repo} \u00B7 AGY")
 
 
+def _guard_split(cmd):
+    """Simple commands (split on ; & | newline and parentheses) as unquoted, lowercased words.
+
+    Backslash is a path separator here, never an escape.
+    """
+    segs, word, in_word, quote = [[]], "", False, None
+    for ch in cmd.lower():
+        if quote:
+            if ch == quote:
+                quote = None
+            else:
+                word += ch
+            continue
+        if ch in "\"'":
+            quote, in_word = ch, True
+            continue
+        ends_command = ch in ";&|\n()"
+        if ends_command or ch.isspace() or ch == "`":
+            if in_word:
+                segs[-1].append(word)
+                word, in_word = "", False
+            if ends_command:
+                segs.append([])
+            continue
+        word += ch
+        in_word = True
+    if in_word:
+        segs[-1].append(word)
+    return segs
+
+
+_GUARD_ROOTS = {
+    "~", "$home", "${home}", "$env:home", "$env:userprofile", "%userprofile%", "/home", "/users", "/etc",
+    "/usr", "/var", "/bin", "/lib", "/boot", "c:/users", "c:/windows",
+}
+
+
+def _guard_is_root(target):
+    """A drive root, the filesystem root, a home folder or a top-level system folder."""
+    t = target.replace("\\", "/").rstrip("*").rstrip("/")
+    if not t:
+        return target[:1] in ("/", "\\")
+    if len(t) == 2 and ((t[1] == ":" and t[0].isalpha()) or (t[0] == "/" and t[1].isalpha())):
+        return True
+    return t in _GUARD_ROOTS or any(
+        t.startswith(p) and "/" not in t[len(p):] for p in ("/home/", "/users/", "c:/users/", "/c/users/")
+    )
+
+
+def _guard_cluster(arg, has, allowed):
+    """True for a short flag cluster such as -rf that contains `has` and only `allowed` letters."""
+    return len(arg) > 1 and arg[0] == "-" and has in arg and all(c in allowed for c in arg[1:])
+
+
+def _guard_verdict(cmd, depth=0):
+    """(0 no opinion | 1 ask | 2 deny, reason). The strictest command on the line wins."""
+    return max((_guard_segment(s, depth) for s in _guard_split(cmd)), key=lambda v: v[0])
+
+
+def _guard_segment(w, depth):
+    w = list(w)
+    # Drop sudo and similar prefixes with their flags, and VAR=value settings.
+    while w:
+        first = w[0]
+        if first in ("-u", "-g"):
+            del w[:2]
+        elif (
+            first in ("sudo", "doas", "command", "env", "nohup", "time", "exec", "xargs", "{")
+            or first.startswith("-")
+            or ("=" in first and "/" not in first)
+        ):
+            del w[0]
+        else:
+            break
+    if not w:
+        return 0, ""
+    base = w[0].replace("\\", "/").rsplit("/", 1)[-1]
+    if base.endswith((".exe", ".com")):
+        base = base[:-4]
+    args = w[1:]
+
+    if base in ("bash", "sh", "zsh", "pwsh", "powershell", "cmd", "wsl") and depth < 3:
+        for i, a in enumerate(args):
+            if a in ("-c", "-lc", "-command", "/c", "/k"):
+                return _guard_verdict(" ".join(args[i + 1:]), depth + 1)
+    elif base in ("rm", "remove-item", "ri", "rd", "rmdir", "del", "erase"):
+        cmd_style = base in ("rd", "rmdir", "del", "erase")
+        recursive = any(
+            a == "--recursive" or a.startswith("-rec") or (cmd_style and a == "/s") or _guard_cluster(a, "r", "rfivd")
+            for a in args
+        )
+        targets = [a for a in args if not (a.startswith("-") or (cmd_style and len(a) == 2 and a[0] == "/"))]
+        if recursive and any(_guard_is_root(t) for t in targets):
+            return 2, "Blocked recursive delete of a drive root, home or system folder."
+    elif base in ("format", "format-volume"):
+        if base == "format-volume" or any(len(a) == 2 and a[1] == ":" for a in args):
+            return 2, "Blocked drive format command."
+    elif base == "git":
+        return _guard_git(args)
+    return 0, ""
+
+
+def _guard_git(args):
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] == "-c" else 1  # -C <dir> and -c <key=value>, lowercased
+    if i >= len(args):
+        return 0, ""
+    sub, rest = args[i], args[i + 1:]
+
+    def short_has(c):
+        return any(a.startswith("-") and not a.startswith("--") and c in a for a in rest)
+
+    if sub == "push":
+        refs = [a for a in rest if not a.startswith("-")][1:]
+        force = "--force" in rest or "--mirror" in rest or short_has("f")
+        unnamed = not refs
+        for r in refs:
+            dst = r.lstrip("+").rsplit(":", 1)[-1]
+            if dst.startswith("refs/heads/"):
+                dst = dst[11:]
+            if (force or r.startswith("+")) and dst in ("main", "master"):
+                return 2, "Blocked force-push to main/master (use --force-with-lease on a feature branch)."
+            unnamed = unnamed or dst == "head"
+        if force and unnamed:
+            return 1, "Force-push without a named branch: it could rewrite main. Confirm?"
+    if "--no-verify" in rest or (sub == "commit" and any(_guard_cluster(a, "n", "anmsqv") for a in rest)):
+        return 1, "Command skips git hooks (--no-verify). Confirm?"
+    if sub == "reset" and "--hard" in rest:
+        return 1, "git reset --hard discards uncommitted work. Confirm?"
+    if sub == "clean" and ("--force" in rest or short_has("f")) and "--dry-run" not in rest and not short_has("n"):
+        return 1, "git clean deletes untracked files permanently. Confirm?"
+    return 0, ""
+
+
 def _run_hook_guard(j):
+    """A seatbelt against common accidents, not a sandbox. Keep in step with agy-statusline.rs;
+    tests/test_agy_guard.py runs both against the same commands."""
     tc = j.get("toolCall") or {}
     args = tc.get("args") if isinstance(tc, dict) else {}
-    cmd_raw = ""
+    cmd = ""
     if isinstance(args, dict):
-        cmd_raw = str(args.get("CommandLine") or args.get("command") or args.get("commandLine") or "")
-    norm = " ".join(cmd_raw.lower().split())
-
-    if "rm -rf / " in norm or norm.endswith("rm -rf /") or "rm -fr / " in norm or norm.endswith("rm -fr /"):
-        return json.dumps({"decision": "deny", "reason": "Blocked destructive root wipe (rm -rf /)."})
-    if "format c:" in norm or "format d:" in norm:
-        return json.dumps({"decision": "deny", "reason": "Blocked drive format command."})
-    if (
-        "remove-item" in norm
-        and "-recurse" in norm
-        and "-force" in norm
-        and (" c:\\" in norm or " d:\\" in norm or norm.endswith(" c:") or norm.endswith(" d:"))
-    ):
-        return json.dumps({"decision": "deny", "reason": "Blocked recursive force-delete targeting drive root."})
-    if (
-        "git push" in norm
-        and (" --force" in norm or " -f " in norm or norm.endswith(" -f"))
-        and "--force-with-lease" not in norm
-        and (" main" in norm or " master" in norm)
-    ):
-        return json.dumps({
-            "decision": "deny",
-            "reason": "Blocked force-push to main/master (use --force-with-lease on a feature branch).",
-        })
-    if "--no-verify" in norm:
-        return json.dumps({"decision": "ask", "reason": "Command passes --no-verify (bypasses git hooks). Confirm?"})
-    if "git reset --hard" in norm:
-        return json.dumps({"decision": "ask", "reason": "git reset --hard discards uncommitted work. Confirm?"})
-    if "git clean" in norm and ("-fd" in norm or "-fx" in norm or "-df" in norm):
-        return json.dumps({"decision": "ask", "reason": "git clean deletes untracked files permanently. Confirm?"})
-    return json.dumps({"decision": "allow"})
+        cmd = str(args.get("CommandLine") or args.get("command") or args.get("commandLine") or "")
+    level, reason = _guard_verdict(cmd)
+    if not level:
+        # No decision keeps Antigravity's normal permission checks; an explicit "allow" approves the command.
+        return "{}"
+    return json.dumps({"decision": "deny" if level == 2 else "ask", "reason": reason})
 
 
 def _find_ruff(path_str):
