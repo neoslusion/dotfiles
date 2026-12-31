@@ -1,9 +1,6 @@
 // Native Claude Code statusline — zero-dependency single-file Rust renderer.
-// Compile on Windows (Dev Drive D: recommended):
-//   rustc -C opt-level=3 -C strip=symbols cc-statusline.rs -o D:\.local\bin\cc-statusline.exe
-//
-// chezmoi deploys this source but does not build it: rebuild after every change, and keep
-// statusline.py (the fallback without a compiler) in step.
+// `chezmoi apply` builds it (40-build-statuslines) when this file changes. Keep statusline.py, the
+// fallback without a compiler, in step: tests/test_statusline.py checks both.
 //
 // One crisp bottom line:
 //   [✻ Model effort ⚡ atis] │ [Workspace  branch + git PR] │ [Context: % of full window, tokens/window, ⇥ left before compact, ↺ cache hit·time to expiry] │ [5h/7d/$ limits, "out ~" when one runs out before its reset] │ [$cost +/-lines]

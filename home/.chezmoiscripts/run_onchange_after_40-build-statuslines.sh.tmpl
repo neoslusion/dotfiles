@@ -1,12 +1,15 @@
 {{- if ne .chezmoi.os "windows" -}}
 #!/bin/bash
 # Recompile native Rust statuslines when their source changes on Linux/macOS.
-# Skips cleanly if rustc is not installed (Python statusline.py runs as fallback).
+# Skips cleanly if rustc is not installed (agent-statusline then runs the Python version).
 # agy-statusline.rs hash: {{ include "dot_gemini/antigravity-cli/agy-statusline.rs" | sha256sum }}
 # cc-statusline.rs hash: {{ include "dot_claude/cc-statusline.rs" | sha256sum }}
 set -uo pipefail
-if ! command -v rustc >/dev/null 2>&1; then
-    echo "rustc not on PATH: keeping Python statusline.py fallback" >&2
+# On a first apply mise has just installed rust, and nothing has put it on PATH yet. A skipped
+# run counts as done, so chezmoi would not build again until a source changes.
+export PATH="$HOME/.local/share/mise/shims:$HOME/.cargo/bin:$PATH"
+if ! rustc --version >/dev/null 2>&1; then
+    echo "no working rustc: keeping Python statusline.py fallback" >&2
     exit 0
 fi
 bin_dir="$HOME/.local/bin"

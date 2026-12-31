@@ -13,16 +13,7 @@
 {{-     end -}}
 {{-   end -}}
 {{- end -}}
-{{- $runner := printf "%s %s/.gemini/antigravity-cli/statusline.py" (includeTemplate "python-path" .) .chezmoi.homeDir -}}
-{{- if eq .chezmoi.os "windows" -}}
-{{-   if stat "D:/.local/bin/agy-statusline.exe" -}}
-{{-     $runner = "D:/.local/bin/agy-statusline.exe" -}}
-{{-   else if stat (printf "%s/.local/bin/agy-statusline.exe" .chezmoi.homeDir) -}}
-{{-     $runner = printf "%s/.local/bin/agy-statusline.exe" .chezmoi.homeDir -}}
-{{-   end -}}
-{{- else if stat (printf "%s/.local/bin/agy-statusline" .chezmoi.homeDir) -}}
-{{-   $runner = printf "%s/.local/bin/agy-statusline" .chezmoi.homeDir -}}
-{{- end -}}
+{{- $runner := includeTemplate "statusline-command" (dict "ctx" . "name" "agy" "script" ".gemini/antigravity-cli/statusline.py" "quote" "") -}}
 {
 {{- $comma := false -}}
 {{- if not $ownGuard }}

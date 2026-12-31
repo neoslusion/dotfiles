@@ -1,6 +1,6 @@
 {{- /*
   "true" when the live settings already run a status line other than the repo's
-  statusline.py, such as a compiled one. The repo then leaves that key alone, so
+  statusline.py or its launcher, such as a compiled one. The repo then leaves that key alone, so
   a machine-specific path never has to be written here.
 */ -}}
 {{- $cmd := "" -}}
@@ -9,4 +9,4 @@
 {{-     $cmd = get . "command" -}}
 {{-   end -}}
 {{- end -}}
-{{- if and $cmd (not (contains "statusline.py" $cmd)) -}}true{{- end -}}
+{{- if and $cmd (not (contains "statusline.py" $cmd)) (not (contains "agent-statusline" $cmd)) -}}true{{- end -}}

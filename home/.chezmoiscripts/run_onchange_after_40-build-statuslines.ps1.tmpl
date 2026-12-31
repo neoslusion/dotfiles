@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 # No BOM on purpose: the rendered script must be empty on other platforms.
 # agy-statusline.rs hash: {{ include "dot_gemini/antigravity-cli/agy-statusline.rs" | sha256sum }}
 # cc-statusline.rs hash: {{ include "dot_claude/cc-statusline.rs" | sha256sum }}
+# Runs again once rustc is installed: {{ if lookPath "rustc" }}found{{ else }}missing{{ end }}
 if (-not (Get-Command rustc -ErrorAction SilentlyContinue)) {
     Write-Warning 'rustc not on PATH: keeping Python statusline.py fallback'
     exit 0

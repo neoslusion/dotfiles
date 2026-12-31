@@ -1,0 +1,20 @@
+{{- /*
+  Command that runs a status line program. Arguments: ctx (the root data), name ("cc" or "agy"),
+  script (its Python version, relative to $HOME), quote (put around each path).
+  Unix: the agent-statusline launcher picks the program at run time. Windows: the compiled program
+  once 40-build-statuslines has built it (so from the second apply), else Python.
+*/ -}}
+{{- $home := .ctx.chezmoi.homeDir -}}
+{{- if eq .ctx.chezmoi.os "windows" -}}
+{{-   $exe := "" -}}
+{{-   range list (printf "%s/.local/bin/%s-statusline.exe" $home .name) (printf "D:/.local/bin/%s-statusline.exe" .name) -}}
+{{-     if stat . }}{{ $exe = . }}{{ end -}}
+{{-   end -}}
+{{-   if $exe -}}
+{{-     .quote }}{{ $exe }}{{ .quote -}}
+{{-   else -}}
+{{-     .quote }}{{ includeTemplate "python-path" .ctx }}{{ .quote }} {{ .quote }}{{ $home }}/{{ .script }}{{ .quote -}}
+{{-   end -}}
+{{- else -}}
+{{-   .quote }}{{ $home }}/.local/bin/agent-statusline{{ .quote }} {{ .name -}}
+{{- end -}}

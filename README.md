@@ -90,11 +90,23 @@ Run `pre-commit install` once per clone: it runs gitleaks on every commit.
 The color theme is `~/.claude/themes/solarized-osaka.json`, with colors taken from
 the Neovim theme's `vivid` style.
 
-New machines run `~/.claude/statusline.py`. `~/.claude/cc-statusline.rs` is a
-faster compiled version for Windows. chezmoi deploys only its source, so build
-it with the `rustc` command at the top of the file, then set
-`statusLine.command` in `~/.claude/settings.json` to the program. Later applies
-keep that setting. Rebuild after every change to the source.
+Claude Code and Antigravity each have a status line in Rust
+(`cc-statusline.rs`, `agy-statusline.rs`) and a slower Python version
+(`statusline.py`) for machines without `rustc`. `chezmoi apply` builds the Rust
+ones into `~/.local/bin` (`D:\.local\bin` on Windows with a D: drive) whenever
+their source changes. Linux and macOS switch to them right away, Windows on the
+next apply. A different `statusLine.command` you set yourself is kept.
+
+Antigravity's program is also its safety hook: it blocks deleting a drive or
+home folder and force pushes to `main`, and asks before commands such as
+`git reset --hard`. It guards against accidents and is not a sandbox.
+
+After changing one version, change the other and run:
+
+```bash
+python3 tests/test_statusline.py ~/.local/bin/cc-statusline
+python3 tests/test_agy_guard.py ~/.local/bin/agy-statusline
+```
 
 ## Claude Code mods
 
