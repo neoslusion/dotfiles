@@ -505,7 +505,7 @@ def main():
                     if not is_narrow and b.get("resets_at") is not None:
                         ra = round(float(b["resets_at"]))
                         if ra > now:
-                            txt += f" \u21BB{_fmt_duration(ra - now)}"
+                            txt += f" \u21BB {_fmt_duration(ra - now)}"
                             out = _runs_out_in(float(b["used_percentage"]), ra - now, window)
                             if out is not None:
                                 forecast = fg_bold(OSAKA_RED, f" \u26A0 empty in {_fmt_countdown(out)}")

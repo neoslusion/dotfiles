@@ -803,7 +803,7 @@ fn fmt_rate_bucket(label: &str, bucket: &JsonVal, now: u64, show_reset: bool, wi
     if show_reset {
         if let Some(resets_at) = bucket.get("resets_at").and_then(JsonVal::as_u64) {
             if resets_at > now {
-                text.push_str(&format!(" \u{21BB}{}", fmt_duration_short(resets_at - now)));
+                text.push_str(&format!(" \u{21BB} {}", fmt_duration_short(resets_at - now)));
                 if let Some(left) = runs_out_in(pct, resets_at - now, window) {
                     forecast = fg_bold(OSAKA_RED, &format!(" \u{26A0} empty in {}", fmt_countdown(left)));
                 }

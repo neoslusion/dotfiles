@@ -100,7 +100,7 @@ def check(cmd):
 
         both = {"five_hour": limit(20, 4 * HOUR), "seven_day": limit(12, 6 * 24 * HOUR)}
         txt = render(rate_limits=both)[1]
-        want("limits show their reset", "5h 20% \u21bb4h  \u2502  7d 12% \u21bb6d" in txt, txt)
+        want("limits show their reset", "5h 20% \u21bb 4h  \u2502  7d 12% \u21bb 6d" in txt, txt)
         txt = render(width=90, rate_limits=both)[1]
         want("narrow shows only the share used", "5h 20% 7d 12%" in txt, txt)
 
