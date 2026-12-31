@@ -14,6 +14,10 @@ import time
 from pathlib import Path
 
 SCRIPT = Path(__file__).parent.parent / "home/dot_claude/statusline.py"
+SOURCES = [SCRIPT, SCRIPT.with_name("cc-statusline.rs")]
+# Icons JetBrainsMono Nerd Font has and draws within one cell. Any other is borrowed from a wider font,
+# or is a wide Nerd Font icon, and overlaps the text beside it. Measure a new one before adding it.
+ICONS = set("\u00b7\u00bb\u2014\u2191\u2193\u21a9\u21e5\u2261\u2502\u25a0\u25a1\u25d4\u26a0\u2736\ue0a0")
 RED_BOLD = "\x1b[1;38;2;255;108;106m"
 HOUR = 3600
 
@@ -34,6 +38,12 @@ def change(repo, text, ago):
 
 def limit(pct, resets_in):
     return {"used_percentage": pct, "resets_at": int(time.time()) + resets_in}
+
+
+def wide_icons(source):
+    text = source.read_text(encoding="utf-8")
+    escaped = {chr(int(x, 16)) for x in re.findall(r"\\u\{?([0-9A-Fa-f]{4})", text)}
+    return {c for c in escaped | set(text) if ord(c) > 0x7F} - ICONS
 
 
 def check(cmd):
@@ -100,7 +110,7 @@ def check(cmd):
 
         both = {"five_hour": limit(20, 4 * HOUR), "seven_day": limit(12, 6 * 24 * HOUR)}
         txt = render(rate_limits=both)[1]
-        want("limits show their reset", "5h 20% \u21bb 4h  \u2502  7d 12% \u21bb 6d" in txt, txt)
+        want("limits show their reset", "5h 20% \u25d4 4h  \u2502  7d 12% \u25d4 6d" in txt, txt)
         txt = render(width=90, rate_limits=both)[1]
         want("narrow shows only the share used", "5h 20% 7d 12%" in txt, txt)
 
@@ -114,6 +124,10 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         commands["compiled"] = [os.path.abspath(sys.argv[1])]
     bad = 0
+    for source in SOURCES:
+        if wide := wide_icons(source):
+            bad += 1
+            print(f"FAIL {source.name} uses icons that may not fit one cell: {ascii(sorted(wide))}")
     for label, command in commands.items():
         n = len(check(command))
         bad += n

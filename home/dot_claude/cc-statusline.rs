@@ -3,7 +3,7 @@
 // fallback without a compiler, in step: tests/test_statusline.py checks both.
 //
 // One crisp bottom line:
-//   [✻ Model effort ⚡ atis] │ [Workspace  branch + git PR] │ [Context: % of full window, tokens/window, ⇥ left before compact, ↺ cache hit·time to expiry] │ [5h/7d/$ limits, ↻ time to reset, "⚠ empty in" when one runs out well before its reset] │ [$cost +/-lines]
+//   [✶ Model effort » atis] │ [Workspace  branch + git PR] │ [Context: % of full window, tokens/window, ⇥ left before compact, ↩ cache hit·time to expiry] │ [5h/7d/$ limits, ◔ time to reset, "⚠ empty in" when one runs out well before its reset] │ [$cost +/-lines]
 
 use std::collections::HashMap;
 use std::env;
@@ -719,9 +719,9 @@ fn context_bar(pct: f64, width: usize) -> String {
     let mut s = String::with_capacity(width * 3);
     for i in 0..width {
         if i < filled || (i == filled && frac >= 0.45 && filled < width) {
-            s.push('\u{25B0}');
+            s.push('\u{25A0}');
         } else {
-            s.push('\u{25B1}');
+            s.push('\u{25A1}');
         }
     }
     s
@@ -803,7 +803,7 @@ fn fmt_rate_bucket(label: &str, bucket: &JsonVal, now: u64, show_reset: bool, wi
     if show_reset {
         if let Some(resets_at) = bucket.get("resets_at").and_then(JsonVal::as_u64) {
             if resets_at > now {
-                text.push_str(&format!(" \u{21BB} {}", fmt_duration_short(resets_at - now)));
+                text.push_str(&format!(" \u{25D4} {}", fmt_duration_short(resets_at - now)));
                 if let Some(left) = runs_out_in(pct, resets_at - now, window) {
                     forecast = fg_bold(OSAKA_RED, &format!(" \u{26A0} empty in {}", fmt_countdown(left)));
                 }
@@ -855,7 +855,7 @@ fn main() {
         format!("  {}  ", fg(OSAKA_BORDER, "\u{2502}"))
     };
 
-    // 1. Identity: Claude ✻ fused with Model (+ atis routing latch if present)
+    // 1. Identity: Claude ✶ fused with Model (+ atis routing latch if present)
     let raw_model = root
         .get("model")
         .and_then(|m| {
@@ -870,7 +870,7 @@ fn main() {
     } else {
         raw_model.to_string()
     };
-    let mut id_seg = format!("{} {}", fg(OSAKA_ORANGE, "\u{273B}"), fg_bold(OSAKA_FG_BRIGHT, &model_label));
+    let mut id_seg = format!("{} {}", fg(OSAKA_ORANGE, "\u{2736}"), fg_bold(OSAKA_FG_BRIGHT, &model_label));
     if let Some(level) = root
         .get("effort")
         .and_then(|e| e.get("level"))
@@ -880,7 +880,7 @@ fn main() {
         id_seg.push_str(&fg(OSAKA_MUTED, &format!(" {}", level)));
     }
     if matches!(root.get("fast_mode"), Some(JsonVal::Bool(true))) {
-        id_seg.push_str(&fg(OSAKA_YELLOW, " \u{26A1}"));
+        id_seg.push_str(&fg(OSAKA_YELLOW, " \u{00BB}"));
     }
 
     if let Some(transcript) = root.get("transcript_path").and_then(JsonVal::as_str).filter(|s| !s.is_empty()) {
@@ -1049,12 +1049,12 @@ fn main() {
                         .map(|r| if r <= 1.0 { r * 100.0 } else { r })
                         .or_else(|| usage_sum.filter(|(s, _)| *s > 0).map(|(s, cr)| cr as f64 * 100.0 / s as f64));
                     if let Some(h) = hit.filter(|h| *h > 0.0) {
-                        detail.push_str(&fg(OSAKA_DIM, &format!("  \u{21BA} {}%", h.round() as u64)));
+                        detail.push_str(&fg(OSAKA_DIM, &format!("  \u{21A9} {}%", h.round() as u64)));
                         hit_shown = true;
                     }
                 }
                 if let Some((col, left)) = cache_left(&root, now_secs()) {
-                    detail.push_str(&fg(OSAKA_DIM, if hit_shown { "\u{00B7}" } else { "  \u{21BA} " }));
+                    detail.push_str(&fg(OSAKA_DIM, if hit_shown { "\u{00B7}" } else { "  \u{21A9} " }));
                     detail.push_str(&fg(col, &left));
                 }
                 ctx_seg = format!("{} {}{}", bar, pct_text, detail);

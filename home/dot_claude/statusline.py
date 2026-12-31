@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Claude Code statusline — cross-platform fallback mirroring cc-statusline.rs.
 # One crisp bottom line:
-#   [✻ Model + atis] │ [Workspace  branch + git] │ [Context bar + tokens + cache] │ [5h/7d limits] │ [$cost]
+#   [✶ Model + atis] │ [Workspace  branch + git] │ [Context bar + tokens + cache] │ [5h/7d limits] │ [$cost]
 import json
 import os
 import sys
@@ -324,7 +324,7 @@ def _context_bar(pct, width):
     filled = int(units)
     frac = units - filled
     return "".join(
-        "\u25B0" if (i < filled or (i == filled and frac >= 0.45 and filled < width)) else "\u25B1"
+        "\u25A0" if (i < filled or (i == filled and frac >= 0.45 and filled < width)) else "\u25A1"
         for i in range(width)
     )
 
@@ -402,11 +402,11 @@ def main():
     is_narrow = cols < 100
     sep = f" {fg(OSAKA_BORDER, '\u2502')} " if is_narrow else f"  {fg(OSAKA_BORDER, '\u2502')}  "
 
-    # 1. Identity: Claude ✻ fused with Model (+ atis)
+    # 1. Identity: Claude ✶ fused with Model (+ atis)
     model = j.get("model") or {}
     raw_model = (model.get("display_name") or model.get("id") or "Claude") if isinstance(model, dict) else "Claude"
     model_label = _shorten_model(raw_model) if is_narrow else raw_model
-    id_seg = f"{fg(OSAKA_ORANGE, '\u273B')} {fg_bold(OSAKA_FG_BRIGHT, model_label)}"
+    id_seg = f"{fg(OSAKA_ORANGE, '\u2736')} {fg_bold(OSAKA_FG_BRIGHT, model_label)}"
 
     transcript = j.get("transcript_path")
     if isinstance(transcript, str) and transcript:
@@ -479,11 +479,11 @@ def main():
                     inp = int(cur_u.get("input_tokens") or 0)
                     cr = int(cur_u.get("cache_read_input_tokens") or 0)
                     if cr > 0 and (inp + cr) > 0:
-                        detail += fg(OSAKA_DIM, f"  \u21BA {round(cr * 100 / (inp + cr))}%")
+                        detail += fg(OSAKA_DIM, f"  \u21A9 {round(cr * 100 / (inp + cr))}%")
                         hit_shown = True
                 left = _cache_left(j, int(time.time()))
                 if left:
-                    detail += fg(OSAKA_DIM, "\u00B7" if hit_shown else "  \u21BA ") + fg(*left)
+                    detail += fg(OSAKA_DIM, "\u00B7" if hit_shown else "  \u21A9 ") + fg(*left)
                 ctx_seg = f"{bar} {pct_txt}{detail}"
         except Exception:
             pass
@@ -505,7 +505,7 @@ def main():
                     if not is_narrow and b.get("resets_at") is not None:
                         ra = round(float(b["resets_at"]))
                         if ra > now:
-                            txt += f" \u21BB {_fmt_duration(ra - now)}"
+                            txt += f" \u25D4 {_fmt_duration(ra - now)}"
                             out = _runs_out_in(float(b["used_percentage"]), ra - now, window)
                             if out is not None:
                                 forecast = fg_bold(OSAKA_RED, f" \u26A0 empty in {_fmt_countdown(out)}")
