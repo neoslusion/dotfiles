@@ -78,35 +78,35 @@ network_use_bytes = false
 
 [colors]
 # Solarized Osaka Vivid colors (synced with Neovim, Alacritty, Claude, and AGY)
-table_header_color = "#309ce8"
-all_cpu_color = "#29d4c6"
-avg_cpu_color = "#309ce8"
+table_header_color = "#5aaefa"
+all_cpu_color = "#34c5b9"
+avg_cpu_color = "#5aaefa"
 cpu_core_colors = [
-    "#29d4c6",
-    "#309ce8",
-    "#6c71c4",
-    "#859900",
-    "#ffbf00",
-    "#dc322f",
+    "#34c5b9",
+    "#5aaefa",
+    "#9498ea",
+    "#a2bb00",
+    "#dba500",
+    "#ff6c6a",
 ]
 
-ram_color = "#29d4c6"
-swap_color = "#6c71c4"
-rx_color = "#859900"
-tx_color = "#dc322f"
-rx_total_color = "#2aa198"
-tx_total_color = "#cb4b16"
+ram_color = "#34c5b9"
+swap_color = "#9498ea"
+rx_color = "#a2bb00"
+tx_color = "#ff6c6a"
+rx_total_color = "#30afab"
+tx_total_color = "#fb724a"
 
 border_color = "#0b4654"
-highlighted_border_color = "#29d4c6"
-text_color = "#9eabac"
+highlighted_border_color = "#34c5b9"
+text_color = "#b6c5c6"
 selected_text_color = "#001419"
-selected_bg_color = "#29d4c6"
-widget_title_color = "#eee8d5"
-graph_color = "#309ce8"
-high_battery_color = "#859900"
-medium_battery_color = "#ffbf00"
-low_battery_color = "#dc322f"
+selected_bg_color = "#34c5b9"
+widget_title_color = "#f4eeda"
+graph_color = "#5aaefa"
+high_battery_color = "#a2bb00"
+medium_battery_color = "#dba500"
+low_battery_color = "#ff6c6a"
 
 # ============================================================================
 # LAYOUT

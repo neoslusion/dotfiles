@@ -11,15 +11,15 @@ command_timeout = 800
 scan_timeout = 30
 
 [palettes.solarized_osaka]
-blue = "#309ce8"
-cyan = "#29d4c6"
-green = "#859900"
-yellow = "#ffbf00"
-red = "#dc322f"
-purple = "#6c71c4"
-fg = "#9eabac"
-muted = "#657b83"
-bg = "#073642"
+blue = "#5aaefa"
+cyan = "#34c5b9"
+green = "#a2bb00"
+yellow = "#dba500"
+red = "#ff6c6a"
+purple = "#9498ea"
+fg = "#b6c5c6"
+muted = "#7b99a2"
+bg = "#063540"
 black = "#001419"
 
 [character]

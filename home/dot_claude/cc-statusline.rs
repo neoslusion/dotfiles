@@ -209,19 +209,19 @@ impl<'a> Parser<'a> {
 // Solarized Osaka Vivid 24-bit RGB palette (synced with solarized-osaka.nvim & Claude/AGY themes)
 type Rgb = (u8, u8, u8);
 const OSAKA_BORDER: Rgb = (11, 70, 84);      // #0b4654
-const OSAKA_MUTED: Rgb = (101, 123, 131);    // #657b83
-const OSAKA_DIM: Rgb = (88, 110, 117);       // #586e75
-const OSAKA_FG: Rgb = (158, 171, 172);       // #9eabac
-const OSAKA_FG_BRIGHT: Rgb = (238, 232, 213);// #eee8d5 (base2)
-const OSAKA_CYAN: Rgb = (41, 212, 198);      // #29d4c6
-const OSAKA_BLUE: Rgb = (48, 156, 232);      // #309ce8
-const OSAKA_GREEN: Rgb = (133, 153, 0);      // #859900
-const OSAKA_GREEN_HI: Rgb = (152, 187, 38);  // #98bb26
-const OSAKA_YELLOW: Rgb = (255, 191, 0);     // #ffbf00
+const OSAKA_MUTED: Rgb = (123, 153, 162);    // #7b99a2
+const OSAKA_DIM: Rgb = (88, 109, 116);       // #586d74
+const OSAKA_FG: Rgb = (182, 197, 198);       // #b6c5c6
+const OSAKA_FG_BRIGHT: Rgb = (244, 238, 218);// #f4eeda (base2)
+const OSAKA_CYAN: Rgb = (52, 197, 185);      // #34c5b9
+const OSAKA_BLUE: Rgb = (90, 174, 250);      // #5aaefa
+const OSAKA_GREEN: Rgb = (162, 187, 0);      // #a2bb00
+const OSAKA_GREEN_HI: Rgb = (180, 225, 0);  // #b4e100
+const OSAKA_YELLOW: Rgb = (219, 165, 0);     // #dba500
 const OSAKA_ORANGE: Rgb = (251, 114, 74);    // #fb724a (Claude accent from solarized-osaka.json)
-const OSAKA_RED: Rgb = (220, 50, 47);        // #dc322f
-const OSAKA_MAGENTA: Rgb = (211, 54, 130);   // #d33682
-const OSAKA_VIOLET: Rgb = (108, 113, 196);   // #6c71c4
+const OSAKA_RED: Rgb = (255, 108, 106);        // #ff6c6a
+const OSAKA_MAGENTA: Rgb = (254, 103, 168);   // #fe67a8
+const OSAKA_VIOLET: Rgb = (148, 152, 234);   // #9498ea
 
 fn fg(c: Rgb, s: &str) -> String {
     format!("\x1b[38;2;{};{};{}m{}\x1b[0m", c.0, c.1, c.2, s)

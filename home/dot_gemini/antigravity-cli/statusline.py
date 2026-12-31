@@ -315,18 +315,18 @@ def _pick_quota(j):
 
 # Solarized Osaka Vivid 24-bit RGB palette (synced with agy-statusline.rs & solarized-osaka.nvim)
 OSAKA_BORDER = (11, 70, 84)       # #0b4654
-OSAKA_MUTED = (101, 123, 131)     # #657b83
-OSAKA_DIM = (88, 110, 117)        # #586e75
-OSAKA_FG_BRIGHT = (238, 232, 213) # #eee8d5 (base2)
-OSAKA_CYAN = (41, 212, 198)       # #29d4c6
-OSAKA_BLUE = (48, 156, 232)       # #309ce8
-OSAKA_GREEN = (133, 153, 0)       # #859900
-OSAKA_GREEN_HI = (152, 187, 38)   # #98bb26
-OSAKA_YELLOW = (255, 191, 0)      # #ffbf00
-OSAKA_ORANGE = (203, 75, 22)      # #cb4b16
-OSAKA_RED = (220, 50, 47)         # #dc322f
-OSAKA_MAGENTA = (211, 54, 130)    # #d33682
-OSAKA_VIOLET = (108, 113, 196)    # #6c71c4
+OSAKA_MUTED = (123, 153, 162)     # #7b99a2
+OSAKA_DIM = (88, 109, 116)        # #586d74
+OSAKA_FG_BRIGHT = (244, 238, 218) # #f4eeda (base2)
+OSAKA_CYAN = (52, 197, 185)       # #34c5b9
+OSAKA_BLUE = (90, 174, 250)       # #5aaefa
+OSAKA_GREEN = (162, 187, 0)       # #a2bb00
+OSAKA_GREEN_HI = (180, 225, 0)   # #b4e100
+OSAKA_YELLOW = (219, 165, 0)      # #dba500
+OSAKA_ORANGE = (251, 114, 74)      # #fb724a
+OSAKA_RED = (255, 108, 106)         # #ff6c6a
+OSAKA_MAGENTA = (254, 103, 168)    # #fe67a8
+OSAKA_VIOLET = (148, 152, 234)    # #9498ea
 
 
 def _render_title(j):
