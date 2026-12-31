@@ -9,11 +9,22 @@ const OUTPUT_ROWS = 5
 
 // Tools whose block already shows what the result would; the engine's own
 // result row under them is hidden so the content is not drawn twice.
-const SELF_CONTAINED = new Set(['Edit', 'Write', 'Bash', 'Read'])
+const SELF_CONTAINED = new Set(['Edit', 'Write', 'Bash', 'PowerShell', 'Read'])
+const SHELLS = new Set(['Bash', 'PowerShell'])
 
 const str = (value: unknown) => (typeof value === 'string' ? value : undefined)
 const obj = (value: unknown) =>
   value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : undefined
+
+// Whether the block shows all the result has to say. Aborted calls (whose output
+// is plain text), background commands, images and exit-code notes ("No matches
+// found") carry a message only the engine's own result row draws.
+function ownsResult(tool: string, output: unknown): boolean {
+  const result = obj(output)
+  if (!SELF_CONTAINED.has(tool) || !result) return false
+  if (!SHELLS.has(tool)) return true
+  return !(result.interrupted || result.backgroundTaskId || result.isImage || result.returnCodeInterpretation)
+}
 
 // Last two path segments: enough to tell files apart without the drive prefix.
 const shortPath = (path: unknown) => {
@@ -39,6 +50,7 @@ export function summarize(tool: string, input: Input): { name: string; detail: s
   }
   switch (tool) {
     case 'Bash':
+    case 'PowerShell':
       return { name: 'Shell', detail: str(input.description) ?? firstLine(str(input.command) ?? '') }
     case 'Read': {
       const offset = typeof input.offset === 'number' ? input.offset : undefined
@@ -77,6 +89,7 @@ const LABEL_COLOR: Record<string, string> = {
   Write: 'success',
   NotebookEdit: 'warning',
   Bash: 'bashBorder',
+  PowerShell: 'bashBorder',
   Agent: 'planMode',
 }
 
@@ -123,7 +136,8 @@ const tail = (text: string, rows: number) => {
 
 export const register: Register = on => {
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
-    if (e.surface !== 'terminal') return next(e)
+    // Expanded (ctrl+o, --verbose) means show everything: leave it to the engine.
+    if (e.surface !== 'terminal' || e.props.isExpanded) return next(e)
     const { Box, Text, Code } = $.ui.resolve(e)
     const { tool, isRunning, isErrored, isInterrupted, output } = e.props
     const input = (obj(e.props.input) ?? {}) as Input
@@ -149,9 +163,9 @@ export const register: Register = on => {
           body = <Code source={shown.join('\n')} path={str(input.file_path)} startLine={1} wrap="truncate-end" />
           if (lines.length > shown.length) note = `… ${lines.length - shown.length} more lines (new file)`
         }
-      } else if (tool === 'Bash') {
+      } else if (SHELLS.has(tool)) {
         const combined = `${str(result?.stdout) ?? ''}${str(result?.stderr) ? `\n${str(result?.stderr)}` : ''}`
-        const out = tail(combined, OUTPUT_ROWS)
+        const out = tail(ownsResult(tool, output) ? combined : '', OUTPUT_ROWS)
         const hasOut = out.lines.join('').trim() !== ''
         const hasDesc = Boolean(str(input.description))
         if (hasDesc || hasOut) {
@@ -197,7 +211,8 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
-    if (e.surface !== 'terminal' || e.props.isErrored || !SELF_CONTAINED.has(e.props.tool)) return next(e)
+    if (e.surface !== 'terminal' || e.props.isExpanded || e.props.isErrored) return next(e)
+    if (!ownsResult(e.props.tool, e.props.output)) return next(e)
     const { Box } = $.ui.resolve(e)
     return <Box />
   })
