@@ -10,7 +10,7 @@
 //   --hook-lint    PostToolUse fast ruff lint check on edited .py files
 //
 // Layout groups (Gemini/Antigravity native design):
-//   [✦ Model + state/mode] │ [Workspace  branch + git] │ [Context bar + tokens + cache] │ [Quota·reset] │ [Activity] │ [Cost]
+//   [◇ Model + state/mode] │ [Workspace  branch + git] │ [Context bar + tokens + cache] │ [Quota·reset] │ [Activity] │ [Cost]
 
 use std::collections::HashMap;
 use std::env;
@@ -287,12 +287,12 @@ fn render_title(root: &JsonVal) -> String {
         return format!("\u{25B2} APPROVE \u{00B7} {}", repo);
     }
     match agent_state {
-        "error" => format!("\u{2716} ERR \u{00B7} {}", repo),
-        "working" => format!("\u{26A1} {} \u{00B7} Working", repo),
+        "error" => format!("\u{2717} ERR \u{00B7} {}", repo),
+        "working" => format!("\u{25B6} {} \u{00B7} Working", repo),
         "tool_use" => format!("\u{25B8} {} \u{00B7} Running tool", repo),
         "reviewing" => format!("\u{25C8} {} \u{00B7} Review", repo),
         "authenticating" | "initializing" => format!("\u{25CC} {} \u{00B7} Starting", repo),
-        _ => format!("\u{2726} {} \u{00B7} AGY", repo),
+        _ => format!("\u{25C7} {} \u{00B7} AGY", repo),
     }
 }
 
@@ -949,9 +949,9 @@ fn context_bar(pct: f64, width: usize) -> String {
     let mut s = String::with_capacity(width * 3);
     for i in 0..width {
         if i < filled || (i == filled && frac >= 0.45 && filled < width) {
-            s.push('\u{25B0}');
+            s.push('\u{25A0}');
         } else {
-            s.push('\u{25B1}');
+            s.push('\u{25A1}');
         }
     }
     s
@@ -1081,7 +1081,7 @@ fn main() {
         format!("  {}  ", fg(OSAKA_BORDER, "\u{2502}"))
     };
 
-    // 1. Identity & State: Gemini 4-point sparkle (✦) fused with Model + live state/mode badges
+    // 1. Identity & State: Gemini diamond (◇) fused with Model + live state/mode badges
     let tool_confirm = root
         .get("tool_confirmation_pending")
         .and_then(JsonVal::as_bool)
@@ -1118,12 +1118,12 @@ fn main() {
     }
 
     let brand_icon = match agent_state {
-        "error" => fg_bold(OSAKA_RED, "\u{2716} ERR"),
-        "working" => fg_bold(OSAKA_CYAN, "\u{2726}"),
+        "error" => fg_bold(OSAKA_RED, "\u{2717} ERR"),
+        "working" => fg_bold(OSAKA_CYAN, "\u{25C7}"),
         "tool_use" => fg_bold(OSAKA_MAGENTA, "\u{25B8}"),
         "reviewing" => fg_bold(OSAKA_YELLOW, "\u{25C8}"),
         "authenticating" | "initializing" => fg(OSAKA_BLUE, "\u{25CC}"),
-        _ => fg(OSAKA_CYAN, "\u{2726}"), // Solarized Osaka cyan sparkle
+        _ => fg(OSAKA_CYAN, "\u{25C7}"), // Solarized Osaka cyan diamond
     };
 
     let mut id_seg = String::new();
@@ -1333,7 +1333,7 @@ fn main() {
                         let total_in = inp + cr;
                         if cr > 0 && total_in > 0 {
                             let hit = ((cr as f64 / total_in as f64) * 100.0).round() as u64;
-                            detail.push_str(&fg(OSAKA_DIM, &format!("  \u{21BA} {}%", hit)));
+                            detail.push_str(&fg(OSAKA_DIM, &format!("  \u{21A9} {}%", hit)));
                         }
                     }
                 }
@@ -1353,8 +1353,8 @@ fn main() {
             OSAKA_GREEN
         };
         let label = match (reset_secs, is_narrow) {
-            (Some(s), false) if s > 0 => format!("\u{23F1} {}% \u{00B7} {}", q_pct, fmt_duration_short(s)),
-            _ => format!("\u{23F1} {}%", q_pct),
+            (Some(s), false) if s > 0 => format!("\u{25D4} {}% \u{00B7} {}", q_pct, fmt_duration_short(s)),
+            _ => format!("\u{25D4} {}%", q_pct),
         };
         quota_seg = if q_pct < 20 {
             fg_bold(q_col, &label)
@@ -1388,7 +1388,7 @@ fn main() {
         act_parts.push(fg(OSAKA_MAGENTA, &format!("\u{2295} {}", running_subs)));
     }
     if task_count > 0 {
-        act_parts.push(fg(OSAKA_VIOLET, &format!("\u{27F3} {}", task_count)));
+        act_parts.push(fg(OSAKA_VIOLET, &format!("\u{21C9} {}", task_count)));
     }
     if pending_input > 0 {
         act_parts.push(fg_bold(OSAKA_YELLOW, &format!("\u{00BB} {}", pending_input)));

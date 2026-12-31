@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Check the Claude status line's git and limit warnings in a throwaway repo.
+"""Check the Claude status line's git and limit warnings in a throwaway repo, and the icons of
+both the Claude and Antigravity status lines.
 
   python3 tests/test_statusline.py                       # the Python version
   python3 tests/test_statusline.py path/to/cc-statusline  # and the compiled one
@@ -14,10 +15,12 @@ import time
 from pathlib import Path
 
 SCRIPT = Path(__file__).parent.parent / "home/dot_claude/statusline.py"
-SOURCES = [SCRIPT, SCRIPT.with_name("cc-statusline.rs")]
+AGY = SCRIPT.parent.parent / "dot_gemini/antigravity-cli"
+SOURCES = [SCRIPT, SCRIPT.with_name("cc-statusline.rs"), AGY / "statusline.py", AGY / "agy-statusline.rs"]
 # Icons JetBrainsMono Nerd Font has and draws within one cell. Any other is borrowed from a wider font,
 # or is a wide Nerd Font icon, and overlaps the text beside it. Measure a new one before adding it.
-ICONS = set("\u00b7\u00bb\u2014\u2191\u2193\u21a9\u21e5\u2261\u2502\u25a0\u25a1\u25d4\u26a0\u2736\ue0a0")
+ICONS = set("\u00b7\u00bb\u2014\u2191\u2193\u21a9\u21e5\u2261\u2502\u25a0\u25a1\u25d4\u26a0\u2736\ue0a0"
+            "\u21c9\u2295\u25b2\u25b6\u25b8\u25c6\u25c7\u25c8\u25cc\u2717")
 RED_BOLD = "\x1b[1;38;2;255;108;106m"
 HOUR = 3600
 
@@ -127,7 +130,7 @@ if __name__ == "__main__":
     for source in SOURCES:
         if wide := wide_icons(source):
             bad += 1
-            print(f"FAIL {source.name} uses icons that may not fit one cell: {ascii(sorted(wide))}")
+            print(f"FAIL {source.parent.name}/{source.name} uses icons that may not fit one cell: {ascii(sorted(wide))}")
     for label, command in commands.items():
         n = len(check(command))
         bad += n

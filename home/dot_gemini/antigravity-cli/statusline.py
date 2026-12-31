@@ -244,9 +244,9 @@ def _context_bar(pct, width):
     out = []
     for i in range(width):
         if i < filled or (i == filled and frac >= 0.45 and filled < width):
-            out.append("\u25B0")
+            out.append("\u25A0")
         else:
-            out.append("\u25B1")
+            out.append("\u25A1")
     return "".join(out)
 
 
@@ -341,13 +341,13 @@ def _render_title(j):
         return f"\u25B2 APPROVE \u00B7 {repo}"
     state = j.get("agent_state") or "idle"
     return {
-        "error": f"\u2716 ERR \u00B7 {repo}",
-        "working": f"\u26A1 {repo} \u00B7 Working",
+        "error": f"\u2717 ERR \u00B7 {repo}",
+        "working": f"\u25B6 {repo} \u00B7 Working",
         "tool_use": f"\u25B8 {repo} \u00B7 Running tool",
         "reviewing": f"\u25C8 {repo} \u00B7 Review",
         "authenticating": f"\u25CC {repo} \u00B7 Starting",
         "initializing": f"\u25CC {repo} \u00B7 Starting",
-    }.get(state, f"\u2726 {repo} \u00B7 AGY")
+    }.get(state, f"\u25C7 {repo} \u00B7 AGY")
 
 
 def _guard_split(cmd):
@@ -591,7 +591,7 @@ def main():
     is_narrow = cols < 100
     sep = f" {fg(OSAKA_BORDER, '\u2502')} " if is_narrow else f"  {fg(OSAKA_BORDER, '\u2502')}  "
 
-    # 1. Identity & State: Gemini 4-point sparkle (✦) fused with Model + live state/mode badges
+    # 1. Identity & State: Gemini diamond (◇) fused with Model + live state/mode badges
     model = j.get("model") or {}
     raw_model = (model.get("display_name") or model.get("id") or "Antigravity") if isinstance(model, dict) else "Antigravity"
     model_label = _shorten_model(raw_model) if is_narrow else raw_model
@@ -601,13 +601,13 @@ def main():
 
     state = j.get("agent_state") or "idle"
     brand_icon = {
-        "error": fg_bold(OSAKA_RED, "\u2716 ERR"),
-        "working": fg_bold(OSAKA_CYAN, "\u2726"),
+        "error": fg_bold(OSAKA_RED, "\u2717 ERR"),
+        "working": fg_bold(OSAKA_CYAN, "\u25C7"),
         "tool_use": fg_bold(OSAKA_MAGENTA, "\u25B8"),
         "reviewing": fg_bold(OSAKA_YELLOW, "\u25C8"),
         "authenticating": fg(OSAKA_BLUE, "\u25CC"),
         "initializing": fg(OSAKA_BLUE, "\u25CC"),
-    }.get(state, fg(OSAKA_CYAN, "\u2726"))
+    }.get(state, fg(OSAKA_CYAN, "\u25C7"))
 
     id_seg = ""
     if j.get("tool_confirmation_pending"):
@@ -700,7 +700,7 @@ def main():
                     inp = int(cur_u.get("input_tokens") or 0)
                     cr = int(cur_u.get("cache_read_input_tokens") or 0)
                     if cr > 0 and (inp + cr) > 0:
-                        detail += fg(OSAKA_DIM, f"  \u21BA {round(cr * 100 / (inp + cr))}%")
+                        detail += fg(OSAKA_DIM, f"  \u21A9 {round(cr * 100 / (inp + cr))}%")
                 ctx_seg = f"{bar} {pct_txt}{detail}"
         except Exception:
             pass
@@ -711,7 +711,7 @@ def main():
     if q is not None:
         q_pct, reset_s = q
         q_col = OSAKA_RED if q_pct < 20 else (OSAKA_ORANGE if q_pct < 50 else OSAKA_GREEN)
-        lbl = f"\u23F1 {q_pct}% \u00B7 {_fmt_duration(reset_s)}" if (reset_s and not is_narrow) else f"\u23F1 {q_pct}%"
+        lbl = f"\u25D4 {q_pct}% \u00B7 {_fmt_duration(reset_s)}" if (reset_s and not is_narrow) else f"\u25D4 {q_pct}%"
         quota_seg = fg_bold(q_col, lbl) if q_pct < 20 else fg(q_col, lbl)
 
     # 7. Activity
@@ -724,7 +724,7 @@ def main():
     if running_subs > 0:
         act_parts.append(fg(OSAKA_MAGENTA, f"\u2295 {running_subs}"))
     if task_count > 0:
-        act_parts.append(fg(OSAKA_VIOLET, f"\u27F3 {task_count}"))
+        act_parts.append(fg(OSAKA_VIOLET, f"\u21C9 {task_count}"))
     if pending_input > 0:
         act_parts.append(fg_bold(OSAKA_YELLOW, f"\u00BB {pending_input}"))
     if is_wide and artifact_count > 0:
