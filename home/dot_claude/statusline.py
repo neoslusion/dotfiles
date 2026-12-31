@@ -91,10 +91,33 @@ def _stat_mtime_ns(path):
         return 0
 
 
+def _last_commit_secs(git_dir):
+    """Time of the last commit made in this checkout, from the reflog."""
+    try:
+        with open(os.path.join(git_dir, "logs", "HEAD"), "r", encoding="utf-8", errors="replace") as f:
+            for line in reversed(f.readlines()):
+                meta, _, msg = line.partition("\t")
+                if msg.startswith("commit"):
+                    return int(meta.rsplit(" ", 2)[1])
+    except Exception:
+        pass
+    return 0
+
+
+def _work_started(prev, last_commit, top, changed, now):
+    """When the uncommitted work started: the known start if no commit happened since, else the
+    oldest changed file, but never before the last commit."""
+    if prev and prev >= last_commit:
+        return prev
+    times = [t for t in (_stat_mtime_ns(os.path.join(top, f)) // 10**9 for f in changed[:200]) if t]
+    return min(max(min(times, default=now), last_commit), now)
+
+
 def _get_git_info(norm_cwd):
     empty = {
         "top": "", "branch": "", "detached": False, "op": "", "ahead": 0, "behind": 0,
         "staged": 0, "unstaged": 0, "untracked": 0, "conflicts": 0, "stashes": 0,
+        "dirty_since": 0,
     }
     top, git_dir = _find_git_dir(norm_cwd)
     if not git_dir:
@@ -135,10 +158,13 @@ def _get_git_info(norm_cwd):
             "untracked": int(entry.get("untracked", 0)),
             "conflicts": int(entry.get("conflicts", 0)),
             "stashes": stashes,
+            "dirty_since": int(entry.get("dirty_since", 0)),
         }
 
     branch = head_branch
     ahead = behind = staged = unstaged = untracked = conflicts = 0
+    changed = []
+    dirty_since = int(entry.get("dirty_since", 0)) if isinstance(entry, dict) else 0
     ok = False
     try:
         import subprocess
@@ -174,6 +200,9 @@ def _get_git_info(norm_cwd):
                             staged += 1
                         if parts[1][1] != ".":
                             unstaged += 1
+                    # The path is the last field; a rename ("2 ") has one more field before it
+                    # and its old path after a tab.
+                    changed.append(line.split(" ", 9 if line[0] == "2" else 8)[-1].split("\t")[0])
                 elif line.startswith("u "):
                     conflicts += 1
                 elif line.startswith("? "):
@@ -187,11 +216,19 @@ def _get_git_info(norm_cwd):
             untracked = int(entry.get("untracked", 0))
             conflicts = int(entry.get("conflicts", 0))
 
+    if ok:
+        dirty_since = (
+            _work_started(dirty_since, _last_commit_secs(git_dir), top, changed, int(now))
+            if staged + unstaged + conflicts
+            else 0
+        )
+
     if ok or not isinstance(entry, dict):
         cache[key] = {
             "ts": now, "head_mt": head_mt, "idx_mt": idx_mt, "branch": branch,
             "ahead": ahead, "behind": behind, "staged": staged,
             "unstaged": unstaged, "untracked": untracked, "conflicts": conflicts,
+            "dirty_since": dirty_since,
         }
         try:
             tmp = f"{cpath}.{os.getpid()}.tmp"
@@ -205,6 +242,7 @@ def _get_git_info(norm_cwd):
         "top": top, "branch": branch, "detached": detached, "op": op,
         "ahead": ahead, "behind": behind, "staged": staged,
         "unstaged": unstaged, "untracked": untracked, "conflicts": conflicts, "stashes": stashes,
+        "dirty_since": dirty_since,
     }
 
 
@@ -262,6 +300,22 @@ def _fmt_duration(secs):
     if secs < 86400:
         return f"{(secs + 1800) // 3600}h"
     return f"{(secs + 43200) // 86400}d"
+
+
+def _fmt_countdown(secs):
+    """Rounded down, so a countdown never promises more time than there is."""
+    d, h, m = secs // 86400, secs % 86400 // 3600, secs % 3600 // 60
+    return f"{d}d{h}h" if d else (f"{h}h{m:02d}m" if h else f"{m}m")
+
+
+def _runs_out_in(pct, resets_in, window):
+    """Seconds until the limit runs out at the average pace since the window opened, if that is
+    before the reset. None early in a window or at low use, where the average says little."""
+    elapsed = window - resets_in
+    if not 10 <= pct < 100 or elapsed < window // 10:
+        return None
+    left = int((100 - pct) * elapsed / pct)
+    return left if left < resets_in else None
 
 
 def _context_bar(pct, width):
@@ -372,7 +426,9 @@ def main():
     if git.get("branch"):
         bdisp = f"@{git['branch']}" if git["detached"] else git["branch"]
         bcol = OSAKA_RED if (git["conflicts"] > 0 or git["op"]) else (OSAKA_YELLOW if git["detached"] else OSAKA_GREEN)
-        repo_seg += " " + fg(bcol, f"\uE0A0 {bdisp}")
+        # Uncommitted changes on the main branch: easy to commit there by mistake.
+        on_main = git["branch"] in ("main", "master") and git["staged"] + git["unstaged"] + git["conflicts"] > 0
+        repo_seg += " " + (fg_bold(OSAKA_RED, f"\uE0A0 {bdisp}") if on_main else fg(bcol, f"\uE0A0 {bdisp}"))
         if git["op"]:
             repo_seg += fg_bold(OSAKA_RED, f" !{git['op']}")
         if git["conflicts"] > 0:
@@ -381,6 +437,9 @@ def main():
             repo_seg += fg(OSAKA_YELLOW, f" *{git['unstaged']}")
         if git["staged"] > 0:
             repo_seg += fg(OSAKA_GREEN_HI, f" +{git['staged']}")
+        age = int(time.time()) - git["dirty_since"] if git["dirty_since"] else 0
+        if not is_narrow and age >= 1800:
+            repo_seg += fg(OSAKA_ORANGE if age >= 7200 else OSAKA_MUTED, f" \u00B7 {_fmt_duration(age)}")
         if not is_narrow and git["untracked"] > 0:
             repo_seg += fg(OSAKA_MUTED, f" ?{git['untracked']}")
         if not is_narrow:
@@ -435,18 +494,22 @@ def main():
     if isinstance(rl, dict):
         now = int(time.time())
         rparts = []
-        for key, lbl in (("five_hour", "5h"), ("seven_day", "7d")):
+        for key, lbl, window in (("five_hour", "5h", 5 * 3600), ("seven_day", "7d", 7 * 86400)):
             b = rl.get(key)
             if isinstance(b, dict) and b.get("used_percentage") is not None:
                 try:
                     pct_i = max(0, min(100, round(float(b["used_percentage"]))))
                     col = OSAKA_RED if pct_i >= 80 else (OSAKA_YELLOW if pct_i >= 50 else OSAKA_GREEN)
                     txt = f"{lbl} {pct_i}%"
+                    forecast = ""
                     if not is_narrow and b.get("resets_at") is not None:
                         ra = round(float(b["resets_at"]))
                         if ra > now:
                             txt += f"\u00B7{_fmt_duration(ra - now)}"
-                    rparts.append(fg_bold(col, txt) if pct_i >= 80 else fg(col, txt))
+                            out = _runs_out_in(float(b["used_percentage"]), ra - now, window)
+                            if out is not None:
+                                forecast = fg_bold(OSAKA_RED, f" out ~{_fmt_countdown(out)}")
+                    rparts.append((fg_bold(col, txt) if pct_i >= 80 else fg(col, txt)) + forecast)
                 except Exception:
                     pass
         if rparts:

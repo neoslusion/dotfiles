@@ -6,7 +6,7 @@
 // statusline.py (the fallback without a compiler) in step.
 //
 // One crisp bottom line:
-//   [✻ Model effort ⚡ atis] │ [Workspace  branch + git PR] │ [Context: % of full window, tokens/window, ⇥ left before compact, ↺ cache hit·time to expiry] │ [5h/7d/$ limits] │ [$cost clock+time +/-lines]
+//   [✻ Model effort ⚡ atis] │ [Workspace  branch + git PR] │ [Context: % of full window, tokens/window, ⇥ left before compact, ↺ cache hit·time to expiry] │ [5h/7d/$ limits, "out ~" when one runs out before its reset] │ [$cost +/-lines]
 
 use std::collections::HashMap;
 use std::env;
@@ -232,6 +232,10 @@ fn fg_bold(c: Rgb, s: &str) -> String {
 }
 
 fn cache_dir() -> PathBuf {
+    // For tests, so they never touch the live cache.
+    if let Some(dir) = env::var_os("CC_STATUSLINE_CACHE") {
+        return PathBuf::from(dir);
+    }
     let dev_cache = Path::new(r"D:\.cache");
     if dev_cache.is_dir() {
         return dev_cache.to_path_buf();
@@ -259,6 +263,7 @@ struct GitInfo {
     untracked: usize,
     conflicts: usize,
     stashes: usize,
+    dirty_since: u64, // 0 = no uncommitted changes to tracked files
 }
 
 fn find_git_dir(start: &Path) -> Option<(PathBuf, PathBuf)> {
@@ -361,6 +366,42 @@ struct CacheRow {
     unstaged: usize,
     untracked: usize,
     conflicts: usize,
+    dirty_since: u64,
+}
+
+// Time of the last commit made in this checkout, from the reflog: "... <mail> 1798704463 +0700\tcommit: ...".
+fn last_commit_secs(git_dir: &Path) -> u64 {
+    let Ok(raw) = fs::read(git_dir.join("logs").join("HEAD")) else {
+        return 0;
+    };
+    String::from_utf8_lossy(&raw)
+        .lines()
+        .rev()
+        .find_map(|l| {
+            let (meta, msg) = l.split_once('\t')?;
+            if !msg.starts_with("commit") {
+                return None;
+            }
+            meta.rsplit(' ').nth(1)?.parse().ok()
+        })
+        .unwrap_or(0)
+}
+
+// When the uncommitted work started: the known start if no commit happened since, else the oldest
+// changed file, but never before the last commit.
+fn work_started(prev: u64, last_commit: u64, top: &Path, changed: &[String], now: u64) -> u64 {
+    if prev > 0 && prev >= last_commit {
+        return prev;
+    }
+    changed
+        .iter()
+        .take(200)
+        .map(|f| (mtime_nanos(&top.join(f)) / 1_000_000_000) as u64)
+        .filter(|t| *t > 0)
+        .min()
+        .unwrap_or(now)
+        .max(last_commit)
+        .min(now)
 }
 
 fn get_git_info(cwd: &Path) -> GitInfo {
@@ -380,8 +421,8 @@ fn get_git_info(cwd: &Path) -> GitInfo {
     if let Ok(raw) = fs::read_to_string(&cpath) {
         for line in raw.lines() {
             let p: Vec<&str> = line.split('\t').collect();
-            if p.len() == 11 {
-                if let (Ok(ts), Ok(hmt), Ok(imt), Ok(ah), Ok(bh), Ok(st), Ok(un), Ok(ut), Ok(cf)) = (
+            if p.len() == 12 {
+                if let (Ok(ts), Ok(hmt), Ok(imt), Ok(ah), Ok(bh), Ok(st), Ok(un), Ok(ut), Ok(cf), Ok(ds)) = (
                     p[1].parse::<u64>(),
                     p[2].parse::<u128>(),
                     p[3].parse::<u128>(),
@@ -391,6 +432,7 @@ fn get_git_info(cwd: &Path) -> GitInfo {
                     p[8].parse::<usize>(),
                     p[9].parse::<usize>(),
                     p[10].parse::<usize>(),
+                    p[11].parse::<u64>(),
                 ) {
                     entries.insert(
                         p[0].to_string(),
@@ -405,6 +447,7 @@ fn get_git_info(cwd: &Path) -> GitInfo {
                             unstaged: un,
                             untracked: ut,
                             conflicts: cf,
+                            dirty_since: ds,
                         },
                     );
                 }
@@ -431,6 +474,7 @@ fn get_git_info(cwd: &Path) -> GitInfo {
                 untracked: row.untracked,
                 conflicts: row.conflicts,
                 stashes,
+                dirty_since: row.dirty_since,
             };
         }
     }
@@ -442,6 +486,8 @@ fn get_git_info(cwd: &Path) -> GitInfo {
     let mut unstaged = 0usize;
     let mut untracked = 0usize;
     let mut conflicts = 0usize;
+    let mut changed: Vec<String> = Vec::new();
+    let mut dirty_since = entries.get(&key).map_or(0, |r| r.dirty_since);
     let mut ok = false;
 
     let mut cmd = Command::new("git");
@@ -505,6 +551,12 @@ fn get_git_info(cwd: &Path) -> GitInfo {
                                     }
                                 }
                             }
+                            // The path is the last field; a rename ("2 ") has one more field before it
+                            // and its old path after a tab.
+                            let skip = if line.starts_with("2 ") { 9 } else { 8 };
+                            if let Some(path) = line.splitn(skip + 1, ' ').nth(skip) {
+                                changed.push(path.split('\t').next().unwrap_or(path).to_string());
+                            }
                         } else if line.starts_with("u ") {
                             conflicts += 1;
                         } else if line.starts_with("? ") {
@@ -514,6 +566,14 @@ fn get_git_info(cwd: &Path) -> GitInfo {
                 }
             }
         }
+    }
+
+    if ok {
+        dirty_since = if staged + unstaged + conflicts == 0 {
+            0
+        } else {
+            work_started(dirty_since, last_commit_secs(&git_dir), &top, &changed, now)
+        };
     }
 
     if !ok {
@@ -541,13 +601,14 @@ fn get_git_info(cwd: &Path) -> GitInfo {
                 unstaged,
                 untracked,
                 conflicts,
+                dirty_since,
             },
         );
         let mut lines = String::new();
         for (k, r) in entries.iter().take(40) {
             lines.push_str(&format!(
-                "{k}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
-                r.ts, r.head_mt, r.idx_mt, r.branch, r.ahead, r.behind, r.staged, r.unstaged, r.untracked, r.conflicts
+                "{k}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                r.ts, r.head_mt, r.idx_mt, r.branch, r.ahead, r.behind, r.staged, r.unstaged, r.untracked, r.conflicts, r.dirty_since
             ));
         }
         let tmp = cpath.with_extension(format!("{}.tmp", std::process::id()));
@@ -568,6 +629,7 @@ fn get_git_info(cwd: &Path) -> GitInfo {
         untracked,
         conflicts,
         stashes,
+        dirty_since,
     }
 }
 
@@ -704,7 +766,31 @@ fn format_workspace_label(cwd_str: &str, base_dir: Option<&Path>) -> String {
     leaf
 }
 
-fn fmt_rate_bucket(label: &str, bucket: &JsonVal, now: u64, show_reset: bool) -> Option<String> {
+// Rounded down, so a countdown never promises more time than there is.
+fn fmt_countdown(secs: u64) -> String {
+    let (d, h, m) = (secs / 86400, secs % 86400 / 3600, secs % 3600 / 60);
+    if d > 0 {
+        format!("{}d{}h", d, h)
+    } else if h > 0 {
+        format!("{}h{:02}m", h, m)
+    } else {
+        format!("{}m", m)
+    }
+}
+
+// Seconds until the limit runs out at the average pace since the window opened, if that is before the
+// reset. Silent early in a window or at low use, where the average says little.
+fn runs_out_in(pct: f64, resets_in: u64, window: u64) -> Option<u64> {
+    let elapsed = window.checked_sub(resets_in)?;
+    if !(10.0..100.0).contains(&pct) || elapsed < window / 10 {
+        return None;
+    }
+    let left = ((100.0 - pct) * elapsed as f64 / pct) as u64;
+    (left < resets_in).then_some(left)
+}
+
+// window: the limit's length in seconds, 0 when unknown (no forecast).
+fn fmt_rate_bucket(label: &str, bucket: &JsonVal, now: u64, show_reset: bool, window: u64) -> Option<String> {
     let pct = bucket.get("used_percentage").and_then(JsonVal::as_f64)?;
     let pct_i = pct.round().clamp(0.0, 100.0) as i64;
     let col = if pct_i >= 80 {
@@ -715,18 +801,19 @@ fn fmt_rate_bucket(label: &str, bucket: &JsonVal, now: u64, show_reset: bool) ->
         OSAKA_GREEN
     };
     let mut text = format!("{} {}%", label, pct_i);
+    let mut forecast = String::new();
     if show_reset {
         if let Some(resets_at) = bucket.get("resets_at").and_then(JsonVal::as_u64) {
             if resets_at > now {
                 text.push_str(&format!("\u{00B7}{}", fmt_duration_short(resets_at - now)));
+                if let Some(left) = runs_out_in(pct, resets_at - now, window) {
+                    forecast = fg_bold(OSAKA_RED, &format!(" out ~{}", fmt_countdown(left)));
+                }
             }
         }
     }
-    if pct_i >= 80 {
-        Some(fg_bold(col, &text))
-    } else {
-        Some(fg(col, &text))
-    }
+    let text = if pct_i >= 80 { fg_bold(col, &text) } else { fg(col, &text) };
+    Some(text + &forecast)
 }
 
 // Minutes until the prompt cache expires. The next message after that re-sends the whole chat uncached.
@@ -849,7 +936,10 @@ fn main() {
             OSAKA_GREEN
         };
         repo_seg.push(' ');
-        repo_seg.push_str(&fg(branch_col, &format!("\u{E0A0} {}", branch_disp)));
+        let branch_text = format!("\u{E0A0} {}", branch_disp);
+        // Uncommitted changes on the main branch: easy to commit there by mistake.
+        let on_main = matches!(git.branch.as_str(), "main" | "master") && git.staged + git.unstaged + git.conflicts > 0;
+        repo_seg.push_str(&if on_main { fg_bold(OSAKA_RED, &branch_text) } else { fg(branch_col, &branch_text) });
         if !git.op_state.is_empty() {
             repo_seg.push_str(&fg_bold(OSAKA_RED, &format!(" !{}", git.op_state)));
         }
@@ -861,6 +951,13 @@ fn main() {
         }
         if git.staged > 0 {
             repo_seg.push_str(&fg(OSAKA_GREEN_HI, &format!(" +{}", git.staged)));
+        }
+        if !is_narrow && git.dirty_since > 0 {
+            let age = now_secs().saturating_sub(git.dirty_since);
+            if age >= 1800 {
+                let col = if age >= 7200 { OSAKA_ORANGE } else { OSAKA_MUTED };
+                repo_seg.push_str(&fg(col, &format!(" \u{00B7} {}", fmt_duration_short(age))));
+            }
         }
         if !is_narrow && git.untracked > 0 {
             repo_seg.push_str(&fg(OSAKA_MUTED, &format!(" ?{}", git.untracked)));
@@ -969,17 +1066,17 @@ fn main() {
         let now = now_secs();
         let mut parts: Vec<String> = Vec::new();
         if let Some(b5) = rl.get("five_hour") {
-            if let Some(s) = fmt_rate_bucket("5h", b5, now, !is_narrow) {
+            if let Some(s) = fmt_rate_bucket("5h", b5, now, !is_narrow, 5 * 3600) {
                 parts.push(s);
             }
         }
         if let Some(b7) = rl.get("seven_day") {
-            if let Some(s) = fmt_rate_bucket("7d", b7, now, !is_narrow) {
+            if let Some(s) = fmt_rate_bucket("7d", b7, now, !is_narrow, 7 * 86400) {
                 parts.push(s);
             }
         }
         if let Some(sl) = rl.get("spend_limit") {
-            if let Some(s) = fmt_rate_bucket("$", sl, now, !is_narrow) {
+            if let Some(s) = fmt_rate_bucket("$", sl, now, !is_narrow, 0) {
                 parts.push(s);
             }
         }
@@ -988,7 +1085,7 @@ fn main() {
         }
     }
 
-    // 5. Session: cost, wall time, lines changed
+    // 5. Session: cost, lines changed
     let mut cost_seg = String::new();
     if !is_narrow {
         let cost = root.get("cost");
@@ -999,13 +1096,6 @@ fn main() {
         {
             if usd >= 0.005 {
                 parts.push(fg(OSAKA_MAGENTA, &format!("${:.2}", usd)));
-            }
-        }
-        if let Some(ms) = cost.and_then(|c| c.get("total_duration_ms")).and_then(JsonVal::as_u64) {
-            if ms >= 60_000 {
-                let mins = ms / 60_000;
-                let t = if mins >= 60 { format!("{}h{:02}m", mins / 60, mins % 60) } else { format!("{}m", mins) };
-                parts.push(fg(OSAKA_MUTED, &format!("\u{F017} {}", t)));
             }
         }
         if is_wide {
