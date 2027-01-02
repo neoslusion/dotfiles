@@ -85,12 +85,39 @@ Run `pre-commit install` once per clone: it runs gitleaks on every commit.
 `~/.secrets/env.sh` (zsh) or `~\.secrets\env.ps1` (pwsh), and log in with
 `claude` / `codex login`.
 
+## Claude Code theme and status line
+
+The color theme is `~/.claude/themes/solarized-osaka.json`, with colors taken from
+the Neovim theme's `vivid` style.
+
+Claude Code and Antigravity each have a status line in Rust
+(`cc-statusline.rs`, `agy-statusline.rs`) and a slower Python version
+(`statusline.py`) for machines without `rustc`. `chezmoi apply` builds the Rust
+ones into `~/.local/bin` (`D:\.local\bin` on Windows with a D: drive) whenever
+their source changes. Linux and macOS switch to them right away, Windows on the
+next apply. A different `statusLine.command` you set yourself is kept.
+
+Antigravity's program is also its safety hook: it blocks deleting a drive or
+home folder and force pushes to `main`, and asks before commands such as
+`git reset --hard`. It guards against accidents and is not a sandbox.
+
+After changing one version, change the other and run:
+
+```bash
+python3 tests/test_statusline.py ~/.local/bin/cc-statusline
+python3 tests/test_agy_guard.py ~/.local/bin/agy-statusline
+```
+
 ## Claude Code mods
 
-`home/dot_claude/mods/` deploys to `~/.claude/mods/`: `context-meter` (context
-and usage-limit band above the prompt), `pretty-tools` (tool calls drawn as
-blocks with their diff or output), `cache-timer` (minutes left on the prompt
-cache) and `delegation-workers` (live agent-delegation worker tasks).
+`home/dot_claude/mods/` deploys to `~/.claude/mods/`: `pretty-tools` (tool calls
+drawn as blocks with their diff or output) and `code-pet` (a pixel-art dragon
+above the prompt that grows with commits and passing tests, reacts to what Claude
+does and shows a test light; `/pet` hides it, `/pet feed`, `pat`, `color`,
+`name <text>` and `stats` do the rest). It needs about 64 columns for the full
+scene and draws a small text pet below that.
+When deleting a mod, add its folder to `home/.chezmoiremove`, or the deployed
+copy stays behind.
 
 ## Neovim
 

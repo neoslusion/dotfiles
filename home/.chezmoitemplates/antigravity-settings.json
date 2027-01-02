@@ -1,7 +1,59 @@
-{ {{- if not (includeTemplate "own-statusline" .) }}
+{
+  "$schema": "https://antigravity.google/schemas/v1/settings.json",
+  "altScreenMode": "always",
+  "colorScheme": "Solarized Osaka Vivid",
+  "copyOnSelect": true,
+  "darkColorScheme": "Solarized Osaka Vivid",
+  "editor": "nvim",
+  "editorMode": "vim",
+  "lightColorScheme": "Solarized Osaka Light",
+  "notifications": true,
+  "orchestrator": {
+    "planner": "Gemini Neon (High)",
+    "executor": "Gemini Helium (High)"
+  },
+  "permissions": {
+    "allow": [
+      "command(git status)",
+      "command(git diff)",
+      "command(git log)",
+      "command(git branch)",
+      "command(cargo check)",
+      "command(cargo test)",
+      "command(ruff check)",
+      "command(pytest)",
+      "mcp(secondbrain-vault/*)"
+    ],
+    "ask": [
+      "command(git push)",
+      "command(git reset)",
+      "command(git rebase)"
+    ],
+    "deny": [
+      "command(rm -rf /)",
+      "command(git push --force origin main)",
+      "command(git push --force origin master)"
+    ]
+  },
+  "pickerGrouping": "grouped",
+  "runningLightSpeed": "slow",
+  "sharedServer": "auto-start",
+  "showTips": false,
+  "usageIndicators": [
+    "context",
+    "quota",
+    "reset"
+  ],
+  "useTerminalCursor": true,
+  "vimInsertFirst": true{{ if not (includeTemplate "own-statusline" .) }},
   "statusLine": {
     "type": "command",
-    "command": "{{ includeTemplate "python-path" . }} {{ .chezmoi.homeDir }}/.gemini/antigravity-cli/statusline.py",
+    "command": "{{ includeTemplate "statusline-command" (dict "ctx" . "name" "agy" "script" ".gemini/antigravity-cli/statusline.py" "quote" "") }}",
+    "enabled": true
+  },
+  "title": {
+    "type": "command",
+    "command": "{{ includeTemplate "statusline-command" (dict "ctx" . "name" "agy" "script" ".gemini/antigravity-cli/statusline.py" "quote" "") }} --title",
     "enabled": true
   }{{ end }}
 }

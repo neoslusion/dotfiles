@@ -1,0 +1,1 @@
+{ "name": "code-pet", "version": "0.2.0", "description": "A pixel-art dragon that lives above the prompt, reacts to your work and shows a test light", "types": "./types/index.d.ts" }

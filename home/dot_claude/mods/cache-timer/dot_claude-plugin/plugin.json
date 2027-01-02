@@ -1,1 +1,0 @@
-{ "name": "cache-timer", "version": "0.3.0", "description": "Countdown to idle compaction or prompt cache expiry beside session mode", "types": "./types/index.d.ts" }

@@ -1,0 +1,44 @@
+{{- if eq .chezmoi.os "windows" -}}
+$ErrorActionPreference = 'Stop'
+# Recompile native Rust statuslines when their source changes.
+# No BOM on purpose: the rendered script must be empty on other platforms.
+# agy-statusline.rs hash: {{ include "dot_gemini/antigravity-cli/agy-statusline.rs" | sha256sum }}
+# cc-statusline.rs hash: {{ include "dot_claude/cc-statusline.rs" | sha256sum }}
+# Runs again once rustc is installed: {{ if lookPath "rustc" }}found{{ else }}missing{{ end }}
+if (-not (Get-Command rustc -ErrorAction SilentlyContinue)) {
+    Write-Warning 'rustc not on PATH: keeping Python statusline.py fallback'
+    exit 0
+}
+$binDir = if (Test-Path 'D:\') { 'D:\.local\bin' } else { Join-Path $HOME '.local\bin' }
+New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+
+$targets = @(
+    @{ Src = (Join-Path $HOME '.gemini\antigravity-cli\agy-statusline.rs'); Out = (Join-Path $binDir 'agy-statusline.exe') },
+    @{ Src = (Join-Path $HOME '.claude\cc-statusline.rs');                 Out = (Join-Path $binDir 'cc-statusline.exe') }
+)
+
+foreach ($t in $targets) {
+    if (-not (Test-Path $t.Src)) { continue }
+    $tmp = "$($t.Out).tmp.exe"
+    & rustc -C opt-level=3 -C strip=symbols $t.Src -o $tmp
+    if ($LASTEXITCODE -ne 0) {
+        Remove-Item $tmp -ErrorAction SilentlyContinue
+        Write-Warning "statusline build failed for $($t.Src)"
+        continue
+    }
+    Remove-Item "$($t.Out).tmp.pdb" -ErrorAction SilentlyContinue
+    # Windows cannot overwrite a running program but can rename it, and an open agent runs these
+    # all the time. Sweep older unlocked copies and use a PID-unique name so a still-locked
+    # previous copy never blocks the rename.
+    Get-ChildItem "$($t.Out).replaced*" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    $replaced = "$($t.Out).replaced.$PID"
+    if (Test-Path $t.Out) { Move-Item -Force $t.Out $replaced }
+    try { Move-Item -Force $tmp $t.Out }
+    catch {
+        if (Test-Path $replaced) { Move-Item -Force $replaced $t.Out }
+        throw
+    }
+    Remove-Item -Force $replaced -ErrorAction SilentlyContinue
+    Write-Host "Built $($t.Out)"
+}
+{{ end -}}

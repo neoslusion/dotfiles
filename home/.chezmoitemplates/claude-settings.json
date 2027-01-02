@@ -9,7 +9,7 @@
   "modelSettings": { "claude-opus-5-6": { "effortLevel": "medium" } },
   "attribution": false,
   "skipDangerousModePermissionPrompt": true,
-  "theme": "dark",
+  "theme": "custom:solarized-osaka",
   "switchModelsOnFlag": false,
   "permissions": {
     "deny": [
@@ -41,5 +41,5 @@
       "PowerShell(Remove-Item -Recurse*)"
     ]
   }{{ if not (includeTemplate "own-statusline" .) }},
-  "statusLine": { "type": "command", "command": "\"{{ includeTemplate "python-path" . }}\" \"{{ .chezmoi.homeDir }}/.claude/statusline.py\"" }{{ end }}
+  "statusLine": { "type": "command", "command": {{ includeTemplate "statusline-command" (dict "ctx" . "name" "cc" "script" ".claude/statusline.py" "quote" "\"") | toJson }}, "refreshInterval": 30 }{{ end }}
 }

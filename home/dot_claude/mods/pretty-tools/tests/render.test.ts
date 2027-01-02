@@ -1,4 +1,5 @@
 import { expect, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
 import { diffSource, summarize } from '../hooks/register'
@@ -82,4 +83,61 @@ test('a cut diff keeps hunk headers consistent with the lines kept', () => {
   const { source, hidden } = diffSource([{ oldStart: 1, newStart: 1, lines: ['-a', '-b', '+c', '+d'] }], 3)
   expect(source).toBe('@@ -1,2 +1,1 @@\n-a\n-b\n+c')
   expect(hidden).toBe(1)
+})
+
+// The engine's own rows, stubbed beneath the mod: seeing the marker means the
+// mod stepped aside.
+const engineRow = async ($: Engine, on: On, component: 'ToolUse' | 'ToolResult', props: Record<string, unknown>) => {
+  on('ui.render', { component }, (inner, e) => {
+    const { Text } = inner.ui.resolve(e)
+    return h(Text, null, 'ENGINE ROW')
+  })
+  const ui = await $.ui.mount({ plugin: 'pretty-tools', surface: 'terminal', component, props } as never)
+  return (await ui.find({ text: /ENGINE ROW/ })) !== undefined
+}
+
+const shellOutput = { stdout: 'partial\n', stderr: '', interrupted: false }
+const resultRow = (tool: string, output: unknown, more = {}) =>
+  ({ tool_use_id: 't1', tool, output, isErrored: false, ...more })
+
+test('a PowerShell block is drawn like a Bash one', async $ => {
+  const ui = await mount($, row(
+    'PowerShell',
+    { command: 'Get-ChildItem -Force', description: 'List all files' },
+    { ...shellOutput, stdout: 'one\ntwo\nthree\nfour\nfive\nsix\n' },
+  ))
+  expect(await ui.find({ text: /List all files/ })).toBeDefined()
+  expect(await ui.find({ text: /\$ Get-ChildItem -Force/ })).toBeDefined()
+  expect(await ui.find({ text: /1 earlier lines/ })).toBeDefined()
+})
+
+test('the engine result row is hidden under a finished PowerShell block', async ($, on) => {
+  expect(await engineRow($, on, 'ToolResult', resultRow('PowerShell', shellOutput))).toBe(false)
+})
+
+test('an expanded view keeps the full engine call row', async ($, on) => {
+  const props = { ...row('Bash', { command: 'ls' }, shellOutput), isExpanded: true }
+  expect(await engineRow($, on, 'ToolUse', props)).toBe(true)
+})
+
+test('an expanded view keeps the full engine result row', async ($, on) => {
+  expect(await engineRow($, on, 'ToolResult', resultRow('Edit', {}, { isExpanded: true }))).toBe(true)
+})
+
+test('an interrupted command keeps the engine result row', async ($, on) => {
+  expect(await engineRow($, on, 'ToolResult', resultRow('Bash', { ...shellOutput, interrupted: true }))).toBe(true)
+})
+
+test('an aborted call, whose output is plain text, keeps the engine result row', async ($, on) => {
+  expect(await engineRow($, on, 'ToolResult', resultRow('Bash', 'Interrupted by user'))).toBe(true)
+})
+
+test('a background command keeps the engine result row', async ($, on) => {
+  expect(await engineRow($, on, 'ToolResult', resultRow('Bash', { ...shellOutput, backgroundTaskId: 'b1' }))).toBe(true)
+})
+
+test('a result left to the engine is not also drawn in the block', async $ => {
+  const ui = await mount($, row('Bash', { command: 'make', description: 'Build' }, { ...shellOutput, interrupted: true }))
+  expect(await ui.find({ text: /\$ make/ })).toBeDefined()
+  expect(await ui.find({ text: /partial/ })).toBeUndefined()
 })

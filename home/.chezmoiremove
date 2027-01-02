@@ -1,0 +1,4 @@
+# Deleted mods: the registration script installs every folder left in ~/.claude/mods.
+.claude/mods/cache-timer
+.claude/mods/context-meter
+.claude/mods/delegation-workers

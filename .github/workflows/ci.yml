@@ -75,6 +75,12 @@ jobs:
           test -f "$HOME/.oh-my-zsh/oh-my-zsh.sh"
           test -d "$HOME/.tmux/plugins/tpm"
           zsh -ic exit
+      - name: Status line and guard tests
+        run: |
+          export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
+          python3 --version
+          python3 tests/test_statusline.py "$HOME/.local/bin/cc-statusline"
+          python3 tests/test_agy_guard.py "$HOME/.local/bin/agy-statusline"
 
   # Windows runners are elevated and Scoop refuses an elevated shell, so the
   # package script is rendered but not run here; files and the other scripts are.
@@ -96,3 +102,14 @@ jobs:
           & "$HOME\bin\chezmoi.exe" apply --exclude scripts
           & "$HOME\bin\chezmoi.exe" verify --exclude scripts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # The build script is not run above, so compile the programs here.
+      - name: Status line and guard tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python --version
+          rustc -C opt-level=3 home/dot_claude/cc-statusline.rs -o "$env:RUNNER_TEMP\cc-statusline.exe"
+          rustc -C opt-level=3 home/dot_gemini/antigravity-cli/agy-statusline.rs -o "$env:RUNNER_TEMP\agy-statusline.exe"
+          python tests/test_statusline.py "$env:RUNNER_TEMP\cc-statusline.exe"
+          python tests/test_agy_guard.py "$env:RUNNER_TEMP\agy-statusline.exe"

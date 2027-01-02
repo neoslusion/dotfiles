@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Claude Code statusline — cross-platform fallback mirroring cc-statusline.rs.
-# Replaces context-meter's above-prompt band with one crisp bottom line:
-#   [✻ Model + atis] │ [Workspace  branch + git] │ [Context bar + tokens + cache] │ [5h/7d limits] │ [$cost]
+# One crisp bottom line:
+#   [✶ Model + atis] │ [Workspace  branch + git] │ [Context bar + tokens + cache] │ [5h/7d limits] │ [$cost]
 import json
 import os
 import sys
@@ -91,10 +91,33 @@ def _stat_mtime_ns(path):
         return 0
 
 
+def _last_commit_secs(git_dir):
+    """Time of the last commit made in this checkout, from the reflog."""
+    try:
+        with open(os.path.join(git_dir, "logs", "HEAD"), "r", encoding="utf-8", errors="replace") as f:
+            for line in reversed(f.readlines()):
+                meta, _, msg = line.partition("\t")
+                if msg.startswith("commit"):
+                    return int(meta.rsplit(" ", 2)[1])
+    except Exception:
+        pass
+    return 0
+
+
+def _work_started(prev, last_commit, top, changed, now):
+    """When the uncommitted work started: the known start if no commit happened since, else the
+    oldest changed file, but never before the last commit."""
+    if prev and prev >= last_commit:
+        return prev
+    times = [t for t in (_stat_mtime_ns(os.path.join(top, f)) // 10**9 for f in changed[:200]) if t]
+    return min(max(min(times, default=now), last_commit), now)
+
+
 def _get_git_info(norm_cwd):
     empty = {
         "top": "", "branch": "", "detached": False, "op": "", "ahead": 0, "behind": 0,
         "staged": 0, "unstaged": 0, "untracked": 0, "conflicts": 0, "stashes": 0,
+        "dirty_since": 0,
     }
     top, git_dir = _find_git_dir(norm_cwd)
     if not git_dir:
@@ -135,10 +158,13 @@ def _get_git_info(norm_cwd):
             "untracked": int(entry.get("untracked", 0)),
             "conflicts": int(entry.get("conflicts", 0)),
             "stashes": stashes,
+            "dirty_since": int(entry.get("dirty_since", 0)),
         }
 
     branch = head_branch
     ahead = behind = staged = unstaged = untracked = conflicts = 0
+    changed = []
+    dirty_since = int(entry.get("dirty_since", 0)) if isinstance(entry, dict) else 0
     ok = False
     try:
         import subprocess
@@ -174,6 +200,9 @@ def _get_git_info(norm_cwd):
                             staged += 1
                         if parts[1][1] != ".":
                             unstaged += 1
+                    # The path is the last field; a rename ("2 ") has one more field before it
+                    # and its old path after a tab.
+                    changed.append(line.split(" ", 9 if line[0] == "2" else 8)[-1].split("\t")[0])
                 elif line.startswith("u "):
                     conflicts += 1
                 elif line.startswith("? "):
@@ -187,11 +216,19 @@ def _get_git_info(norm_cwd):
             untracked = int(entry.get("untracked", 0))
             conflicts = int(entry.get("conflicts", 0))
 
+    if ok:
+        dirty_since = (
+            _work_started(dirty_since, _last_commit_secs(git_dir), top, changed, int(now))
+            if staged + unstaged + conflicts
+            else 0
+        )
+
     if ok or not isinstance(entry, dict):
         cache[key] = {
             "ts": now, "head_mt": head_mt, "idx_mt": idx_mt, "branch": branch,
             "ahead": ahead, "behind": behind, "staged": staged,
             "unstaged": unstaged, "untracked": untracked, "conflicts": conflicts,
+            "dirty_since": dirty_since,
         }
         try:
             tmp = f"{cpath}.{os.getpid()}.tmp"
@@ -205,6 +242,7 @@ def _get_git_info(norm_cwd):
         "top": top, "branch": branch, "detached": detached, "op": op,
         "ahead": ahead, "behind": behind, "staged": staged,
         "unstaged": unstaged, "untracked": untracked, "conflicts": conflicts, "stashes": stashes,
+        "dirty_since": dirty_since,
     }
 
 
@@ -264,13 +302,29 @@ def _fmt_duration(secs):
     return f"{(secs + 43200) // 86400}d"
 
 
+def _fmt_countdown(secs):
+    """Rounded down, so a countdown never promises more time than there is."""
+    d, h, m = secs // 86400, secs % 86400 // 3600, secs % 3600 // 60
+    return f"{d}d{h}h" if d else (f"{h}h{m:02d}m" if h else f"{m}m")
+
+
+def _runs_out_in(pct, resets_in, window):
+    """Seconds until the limit runs out at the average pace since the window opened, if that is
+    well before the reset (a tenth of the window or more). None early in a window or at low use, where the average says little."""
+    elapsed = window - resets_in
+    if not 10 <= pct < 100 or elapsed < window // 10:
+        return None
+    left = int((100 - pct) * elapsed / pct)
+    return left if left + window // 10 <= resets_in else None
+
+
 def _context_bar(pct, width):
     clamped = max(0.0, min(100.0, float(pct)))
     units = clamped / 100.0 * width
     filled = int(units)
     frac = units - filled
     return "".join(
-        "\u25B0" if (i < filled or (i == filled and frac >= 0.45 and filled < width)) else "\u25B1"
+        "\u25A0" if (i < filled or (i == filled and frac >= 0.45 and filled < width)) else "\u25A1"
         for i in range(width)
     )
 
@@ -299,6 +353,33 @@ def _format_workspace(cwd, base_dir):
     return leaf
 
 
+# Solarized Osaka Vivid 24-bit RGB palette (synced with cc-statusline.rs)
+OSAKA_BORDER = (11, 70, 84)
+OSAKA_MUTED = (123, 153, 162)
+OSAKA_DIM = (88, 109, 116)
+OSAKA_FG_BRIGHT = (244, 238, 218)
+OSAKA_CYAN = (52, 197, 185)
+OSAKA_BLUE = (90, 174, 250)
+OSAKA_GREEN = (162, 187, 0)
+OSAKA_GREEN_HI = (180, 225, 0)
+OSAKA_YELLOW = (219, 165, 0)
+OSAKA_ORANGE = (251, 114, 74)
+OSAKA_RED = (255, 108, 106)
+OSAKA_MAGENTA = (254, 103, 168)
+
+
+def _cache_left(j, now):
+    """(color, text) until the prompt cache expires, or None when unknown."""
+    cache = j.get("prompt_cache")
+    expires_at = cache.get("expires_at") if isinstance(cache, dict) else None
+    if not isinstance(expires_at, (int, float)):
+        return None
+    if expires_at <= now:
+        return OSAKA_MUTED, "cold"
+    mins = -(-int(expires_at - now) // 60)
+    return (OSAKA_YELLOW if mins <= 10 else OSAKA_GREEN), f"{mins}m"
+
+
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -310,28 +391,28 @@ def main():
     except Exception:
         j = {}
 
-    def fg(code, s):
-        return f"\x1b[38;5;{code}m{s}\x1b[0m"
+    def fg(c, s):
+        return f"\x1b[38;2;{c[0]};{c[1]};{c[2]}m{s}\x1b[0m"
 
-    def fg_bold(code, s):
-        return f"\x1b[1;38;5;{code}m{s}\x1b[0m"
+    def fg_bold(c, s):
+        return f"\x1b[1;38;2;{c[0]};{c[1]};{c[2]}m{s}\x1b[0m"
 
     cols = int(j.get("terminal_width") or os.environ.get("COLUMNS") or 140)
     is_wide = cols >= 135
     is_narrow = cols < 100
-    sep = f" {fg(238, '\u2502')} "
+    sep = f" {fg(OSAKA_BORDER, '\u2502')} " if is_narrow else f"  {fg(OSAKA_BORDER, '\u2502')}  "
 
-    # 1. Identity: Claude ✻ fused with Model (+ atis)
+    # 1. Identity: Claude ✶ fused with Model (+ atis)
     model = j.get("model") or {}
     raw_model = (model.get("display_name") or model.get("id") or "Claude") if isinstance(model, dict) else "Claude"
     model_label = _shorten_model(raw_model) if is_narrow else raw_model
-    id_seg = f"{fg(213, '\u273B')} {fg(255, model_label)}"
+    id_seg = f"{fg(OSAKA_ORANGE, '\u2736')} {fg_bold(OSAKA_FG_BRIGHT, model_label)}"
 
     transcript = j.get("transcript_path")
     if isinstance(transcript, str) and transcript:
         atis = _read_atis(transcript)
         if atis:
-            id_seg += " " + fg_bold(203, f"atis:{atis[:6]}")
+            id_seg += " " + fg_bold(OSAKA_RED, f"atis:{atis[:6]}")
 
     # 2. Workspace + Git
     ws = j.get("workspace") or {}
@@ -340,29 +421,34 @@ def main():
     git = _get_git_info(norm_cwd)
     base_dir = (ws.get("project_dir") if isinstance(ws, dict) else None) or git.get("top") or ""
     path_label = (os.path.basename(norm_cwd) or norm_cwd) if is_narrow else _format_workspace(norm_cwd, base_dir)
-    repo_seg = fg(117, path_label)
+    repo_seg = fg(OSAKA_BLUE, path_label)
 
     if git.get("branch"):
         bdisp = f"@{git['branch']}" if git["detached"] else git["branch"]
-        bcol = 203 if (git["conflicts"] > 0 or git["op"]) else (214 if git["detached"] else 114)
-        repo_seg += " " + fg(bcol, f"\uE0A0 {bdisp}")
+        bcol = OSAKA_RED if (git["conflicts"] > 0 or git["op"]) else (OSAKA_YELLOW if git["detached"] else OSAKA_GREEN)
+        # Uncommitted changes on the main branch: easy to commit there by mistake.
+        on_main = git["branch"] in ("main", "master") and git["staged"] + git["unstaged"] + git["conflicts"] > 0
+        repo_seg += " " + (fg_bold(OSAKA_RED, f"\uE0A0 {bdisp}") if on_main else fg(bcol, f"\uE0A0 {bdisp}"))
         if git["op"]:
-            repo_seg += fg_bold(203, f" !{git['op']}")
+            repo_seg += fg_bold(OSAKA_RED, f" !{git['op']}")
         if git["conflicts"] > 0:
-            repo_seg += fg_bold(203, f" !{git['conflicts']}")
+            repo_seg += fg_bold(OSAKA_RED, f" !{git['conflicts']}")
         if git["unstaged"] > 0:
-            repo_seg += fg(214, f" *{git['unstaged']}")
+            repo_seg += fg(OSAKA_YELLOW, f" *{git['unstaged']}")
         if git["staged"] > 0:
-            repo_seg += fg(120, f" +{git['staged']}")
+            repo_seg += fg(OSAKA_GREEN_HI, f" +{git['staged']}")
+        age = int(time.time()) - git["dirty_since"] if git["dirty_since"] else 0
+        if not is_narrow and age >= 1800:
+            repo_seg += fg(OSAKA_ORANGE if age >= 7200 else OSAKA_MUTED, f" \u00B7 {_fmt_duration(age)}")
         if not is_narrow and git["untracked"] > 0:
-            repo_seg += fg(245, f" ?{git['untracked']}")
+            repo_seg += fg(OSAKA_MUTED, f" ?{git['untracked']}")
         if not is_narrow:
             if git["ahead"] > 0:
-                repo_seg += fg(114, f" \u2191{git['ahead']}")
+                repo_seg += fg(OSAKA_GREEN, f" \u2191{git['ahead']}")
             if git["behind"] > 0:
-                repo_seg += fg(203, f" \u2193{git['behind']}")
+                repo_seg += fg(OSAKA_RED, f" \u2193{git['behind']}")
             if is_wide and git["stashes"] > 0:
-                repo_seg += fg(75, f" \u2261{git['stashes']}")
+                repo_seg += fg(OSAKA_CYAN, f" \u2261{git['stashes']}")
 
     # 3. Context Window
     ctx_seg = ""
@@ -371,7 +457,7 @@ def main():
         try:
             used_pct = float(ctx["used_percentage"])
             win_size = int(ctx.get("context_window_size") or 0)
-            cc = 203 if used_pct >= 85 else (214 if used_pct >= 65 else 114)
+            cc = OSAKA_RED if used_pct >= 85 else (OSAKA_YELLOW if used_pct >= 65 else OSAKA_CYAN)
             pct_txt = fg_bold(cc, f"{used_pct:.1f}%") if used_pct >= 85 else fg(cc, f"{used_pct:.1f}%")
             if is_narrow:
                 ctx_seg = pct_txt
@@ -385,14 +471,19 @@ def main():
                         used_tok = int(cur_u.get("input_tokens") or 0) + int(cur_u.get("cache_read_input_tokens") or 0) + int(cur_u.get("cache_creation_input_tokens") or 0)
                     if used_tok <= 0:
                         used_tok = round((used_pct / 100.0) * win_size)
-                    detail += fg(245, f" {_fmt_tokens(used_tok)}/{_fmt_tokens(win_size)}")
+                    detail += fg(OSAKA_MUTED, f" {_fmt_tokens(used_tok)}/{_fmt_tokens(win_size)}")
                 elif win_size > 0:
-                    detail += fg(245, f"/{_fmt_tokens(win_size)}")
+                    detail += fg(OSAKA_MUTED, f"/{_fmt_tokens(win_size)}")
+                hit_shown = False
                 if is_wide and cur_u:
                     inp = int(cur_u.get("input_tokens") or 0)
                     cr = int(cur_u.get("cache_read_input_tokens") or 0)
                     if cr > 0 and (inp + cr) > 0:
-                        detail += fg(244, f" \u21BA{round(cr * 100 / (inp + cr))}%")
+                        detail += fg(OSAKA_DIM, f" \u21A9 {round(cr * 100 / (inp + cr))}%")
+                        hit_shown = True
+                left = _cache_left(j, int(time.time()))
+                if left:
+                    detail += fg(OSAKA_DIM, "\u00B7" if hit_shown else " \u21A9 ") + fg(*left)
                 ctx_seg = f"{bar} {pct_txt}{detail}"
         except Exception:
             pass
@@ -403,22 +494,26 @@ def main():
     if isinstance(rl, dict):
         now = int(time.time())
         rparts = []
-        for key, lbl in (("five_hour", "5h"), ("seven_day", "7d")):
+        for key, lbl, window in (("five_hour", "5h", 5 * 3600), ("seven_day", "7d", 7 * 86400)):
             b = rl.get(key)
             if isinstance(b, dict) and b.get("used_percentage") is not None:
                 try:
                     pct_i = max(0, min(100, round(float(b["used_percentage"]))))
-                    col = 203 if pct_i >= 80 else (214 if pct_i >= 50 else 114)
+                    col = OSAKA_RED if pct_i >= 80 else (OSAKA_YELLOW if pct_i >= 50 else OSAKA_GREEN)
                     txt = f"{lbl} {pct_i}%"
+                    forecast = ""
                     if not is_narrow and b.get("resets_at") is not None:
                         ra = round(float(b["resets_at"]))
                         if ra > now:
-                            txt += f"\u00B7{_fmt_duration(ra - now)}"
-                    rparts.append(fg_bold(col, txt) if pct_i >= 80 else fg(col, txt))
+                            txt += f" \u25D4 {_fmt_duration(ra - now)}"
+                            out = _runs_out_in(float(b["used_percentage"]), ra - now, window)
+                            if out is not None:
+                                forecast = fg_bold(OSAKA_RED, f" \u26A0 empty in {_fmt_countdown(out)}")
+                    rparts.append((fg_bold(col, txt) if pct_i >= 80 else fg(col, txt)) + forecast)
                 except Exception:
                     pass
         if rparts:
-            rate_seg = " ".join(rparts)
+            rate_seg = (" " if is_narrow else sep).join(rparts)
 
     # 5. Cost
     cost_seg = ""
@@ -430,7 +525,7 @@ def main():
                 try:
                     v = float(usd)
                     if v >= 0.005:
-                        cost_seg = fg(213, f"${v:.2f}")
+                        cost_seg = fg(OSAKA_MAGENTA, f"${v:.2f}")
                 except Exception:
                     pass
 

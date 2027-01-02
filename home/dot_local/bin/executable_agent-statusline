@@ -1,0 +1,19 @@
+#!/bin/sh
+# Run the compiled status line when it is built, else its Python version.
+#   agent-statusline cc|agy [args...]
+# The agents' settings point here, not at either program: a path chosen at apply time would
+# change once the build script has run, and `chezmoi verify` would then fail.
+case "$1" in
+cc) script="$HOME/.claude/statusline.py" ;;
+agy) script="$HOME/.gemini/antigravity-cli/statusline.py" ;;
+*)
+    echo "usage: agent-statusline cc|agy [args...]" >&2
+    exit 2
+    ;;
+esac
+compiled="$HOME/.local/bin/$1-statusline"
+shift
+[ -x "$compiled" ] && exec "$compiled" "$@"
+python="$HOME/.local/share/mise/shims/python3"
+[ -x "$python" ] || python=python3
+exec "$python" "$script" "$@"
